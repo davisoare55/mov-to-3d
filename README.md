@@ -1,6 +1,6 @@
 # MOV to 3D
 
-**Turn one ordinary video (MOV, MP4 or M4V) into an editable 3D scene: camera, objects, people, hands and faces. Runs on your Mac, and AI agents can drive it.**
+**Turn a single video into an editable Blender scene on your Mac.** Match the camera, track a prop by name and bring the motion into Blender as separate elements. Use the Mac app, the Blender add-on, the CLI or a local MCP server.
 
 [![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
@@ -9,6 +9,8 @@
 ![Tracked points on the video, beside the solved 3D scene](docs/images/tracking.gif)
 
 [Português](README.pt-BR.md) · [Command line](docs/cli.md) · [For AI agents](docs/agents.md) · [Result format](docs/format.md) · [Security](SECURITY.md)
+
+The synthetic demo follows a cup for 90 frames. The camera and the cup line up in the image, but the cup’s depth is off by about 55 cm. [See the measurements](#how-accurate-is-it) or [download the clip](examples/demo.mp4).
 
 ## What it does
 
@@ -19,7 +21,7 @@
 - **Blender:** saves one editable `.blend` with the camera, tracks, body mesh and gaussians.
 - **Honest results:** every frame says whether a position was measured, detected, estimated or absent.
 
-There are four ways in, all on the same engine: a Mac app, a Blender add-on, a command line and a local MCP server (the standard way for AI agents to use tools).
+Input formats include MOV, MP4 and M4V. Each run handles up to 600 frames.
 
 ## Quick start
 
@@ -31,7 +33,18 @@ cd mov-to-3d
 scripts/setup.sh
 ```
 
-The models are a separate step, because some have their own licences. Read [THIRD_PARTY.md](THIRD_PARTY.md), then:
+### Try the included result without downloading models
+
+Inspect the saved tracks. Look for `Camera` and `Cup_1`, each with 90 measured frames. With Blender installed, use the second command to save an editable scene.
+
+```bash
+uv run mov-to-3d summary examples/demo.areas.json
+uv run mov-to-3d blender examples/demo.mp4 examples/demo.areas.json preview.blend
+```
+
+### Track a new clip
+
+Read [the model licences](THIRD_PARTY.md). If you agree, download the models and check the installation.
 
 ```bash
 uv run mov-to-3d models --accept-licenses
@@ -45,7 +58,7 @@ uv run mov-to-3d track examples/demo.mp4 demo.json --names cup
 uv run mov-to-3d blender examples/demo.mp4 demo.json demo.blend
 ```
 
-No models yet? `examples/demo.areas.json` is a finished result, ready for the `blender` and `summary` commands.
+For your own shot, replace `examples/demo.mp4` with your video path and `cup` with an English object name. Choose new output filenames for each run.
 
 ### Mac app
 
@@ -54,7 +67,7 @@ app/build.sh
 open "app/MOV to 3D.app"
 ```
 
-It needs Apple's command line tools (`xcode-select --install`). The interface is in Portuguese for now. English is a welcome [contribution](CONTRIBUTING.md).
+It needs Apple's command line tools (`xcode-select --install`).
 
 ### Blender add-on
 
@@ -73,13 +86,17 @@ Add this to your MCP client, with your own paths:
   "mcpServers": {
     "mov-to-3d": {
       "command": "/path/to/mov-to-3d/.venv/bin/mov-to-3d",
-      "args": ["mcp", "--allow", "/path/to/your/videos"]
+      "args": ["mcp", "--allow", "/path/to/mov-to-3d/examples"]
     }
   }
 }
 ```
 
-Then ask: *"Track the cup in demo.mp4 and make a Blender scene."*
+Replace both paths with absolute paths. This example grants access only to videos in the demo folder. Try this read-only prompt first:
+
+> Check the setup and inspect demo.mp4 in the allowed folder. Report its size, frame rate and length. Do not start tracking or download models.
+
+Expect **960 × 540, 30 fps, 90 frames**. Then ask the agent to track the cup and export a Blender scene.
 
 There is also a ready-made [skill](skills/mov-to-3d/SKILL.md) that teaches an agent the steps.
 
@@ -108,11 +125,11 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 
 ## Privacy
 
-Your videos stay on your Mac. There is no account, no telemetry and no upload. The network is used only by `scripts/setup.sh` and `mov-to-3d models`. Intermediate files are kept in `~/Library/Caches/MOVto3D`, which you can delete at any time.
+MOV to 3D processes video locally without an account, telemetry or footage uploads. Installing dependencies and models requires network access. If you use an AI client, review its privacy settings. It may send tool results such as filenames and logs to its provider. Intermediate files are kept in `~/Library/Caches/MOVto3D`, which you can delete at any time.
 
 ## Contributing and licence
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+[Report a bug or request a feature](https://github.com/davisoare55/mov-to-3d/issues/new/choose), read the [contribution guide](CONTRIBUTING.md) or review the [OpenSSF evidence checklist](docs/best-practices.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 The code is [GPL-3.0-or-later](LICENSE). Models are not included and keep their own licences: the SAM licence, for example, allows commercial use but forbids military use. Credits are in [THIRD_PARTY.md](THIRD_PARTY.md).
 

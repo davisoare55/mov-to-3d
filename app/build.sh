@@ -13,6 +13,8 @@ swiftc -parse-as-library -O -suppress-warnings Studio.swift -o "$app/MacOS/MOVto
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>pt</string><string>pt-BR</string></array>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundleExecutable</key><string>MOVto3D</string>
 <key>CFBundleIdentifier</key><string>io.github.davisoare55.mov-to-3d</string>
@@ -25,7 +27,8 @@ cat > "$app/Info.plist" <<'PLIST'
 PLIST
 /usr/bin/plutil -insert MOVto3DRoot -string "$(cd .. && pwd)" "$app/Info.plist"
 codesign -s - --force "$stage/MOV to 3D.app"
-"$app/MacOS/MOVto3D" --check
+MOV_TO_3D_CHECK_LANGUAGE=en "$app/MacOS/MOVto3D" -AppleLanguages '(en-US)' --check
+MOV_TO_3D_CHECK_LANGUAGE=pt "$app/MacOS/MOVto3D" -AppleLanguages '(pt-BR)' --check
 mv -f "$app/MacOS/MOVto3D" "$final/MacOS/MOVto3D"
 mv -f "$app/Resources/AppIcon.icns" "$final/Resources/"
 mv -f "$app/Info.plist" "$final/Info.plist"

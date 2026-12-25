@@ -1,0 +1,40 @@
+name: Signed source archive
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package tracked files only
+        run: |
+          git archive --format=zip --prefix=mov-to-3d/ -o mov-to-3d.zip "$GITHUB_SHA"
+          unzip -tq mov-to-3d.zip
+          sha256sum mov-to-3d.zip > SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: sign
+        with:
+          subject-path: mov-to-3d.zip
+          create-storage-record: false
+      - name: Include the signed provenance
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: cp "$BUNDLE" mov-to-3d.zip.sigstore.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-source
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            mov-to-3d.zip
+            mov-to-3d.zip.sigstore.json
+            SHA256SUMS

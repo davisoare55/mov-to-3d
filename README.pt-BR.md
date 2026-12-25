@@ -1,10 +1,12 @@
 # MOV to 3D
 
-**Transforme um vídeo comum (MOV, MP4 ou M4V) em uma cena 3D editável: câmera, objetos, pessoas, mãos e rostos. Roda no seu Mac, e agentes de IA também podem usar.**
+**Transforme um vídeo em uma cena editável no Blender.** Recupere o movimento da câmera e rastreie objetos pelo nome. O processamento roda no Mac e aceita MOV, MP4 e M4V.
 
 ![Pontos rastreados no vídeo, ao lado da cena 3D](docs/images/tracking.gif)
 
-[English](README.md)
+[English](README.md) · [Comandos](docs/cli.md) · [Agentes de IA](docs/agents.md) · [Segurança](SECURITY.md)
+
+A demonstração usa um [vídeo sintético de 90 quadros](examples/demo.mp4). Veja [os limites de precisão](#limites) antes de usar as distâncias em uma composição.
 
 ## O que faz
 
@@ -25,10 +27,30 @@ cd mov-to-3d
 scripts/setup.sh
 ```
 
-Leia as licenças dos modelos em [THIRD_PARTY.md](THIRD_PARTY.md) e depois:
+### Teste sem baixar os modelos
+
+O primeiro comando mostra o resultado salvo. Procure `Camera` e `Cup_1`, ambos com 90 quadros medidos. Com o Blender instalado, o segundo cria uma cena editável.
+
+```bash
+uv run mov-to-3d summary examples/demo.areas.json
+uv run mov-to-3d blender examples/demo.mp4 examples/demo.areas.json preview.blend
+```
+
+### Rastreie um vídeo
+
+Leia as [licenças dos modelos](THIRD_PARTY.md). Se concordar, baixe os modelos e confira a instalação. O último comando rastreia o copo do exemplo.
 
 ```bash
 uv run mov-to-3d models --accept-licenses
+uv run mov-to-3d doctor
+uv run mov-to-3d track examples/demo.mp4 demo.json --names cup
+```
+
+### App do Mac
+
+Para compilar, instale as ferramentas de linha de comando da Apple (`xcode-select --install`).
+
+```bash
 app/build.sh
 open "app/MOV to 3D.app"
 ```
@@ -37,12 +59,16 @@ open "app/MOV to 3D.app"
 
 O projeto traz um servidor MCP local, sem porta de rede. O agente só lê vídeos das pastas que você liberar. Há também uma [skill](skills/mov-to-3d/SKILL.md) pronta, que ensina o passo a passo ao agente. Veja a configuração em [docs/agents.md](docs/agents.md).
 
+Para testar, libere apenas a pasta `examples` e peça ao agente que inspecione `demo.mp4` sem rastrear nem baixar modelos. O resultado esperado é **960 × 540, 30 fps e 90 quadros**.
+
 ## Limites
 
 - Uma câmera só não mede tamanho real. A escala é estimada.
-- A distância de objetos em movimento pode errar bastante, mesmo quando o rastreio na imagem está certo. No vídeo de demonstração, o copo ficou cerca de 55 cm fora do lugar em 3D, e a câmera, 0,09 cm.
+- A distância de objetos em movimento pode errar bastante, mesmo quando o rastreio na imagem está certo. No vídeo de demonstração, o copo ficou cerca de 55 cm fora do lugar em 3D, e o erro mediano da câmera foi de 0,09 cm.
 - Até 600 quadros por vez.
 
 ## Privacidade e licença
 
-Seus vídeos ficam no seu Mac, sem conta, telemetria ou envio. O código é [GPL-3.0-or-later](LICENSE). Os modelos têm licenças próprias e não vêm junto.
+O MOV to 3D processa os vídeos no Mac, sem conta, telemetria ou envio de imagens. Confira a privacidade do seu cliente de IA, que pode enviar nomes de arquivos e registros ao provedor. O código é [GPL-3.0-or-later](LICENSE). Os modelos têm licenças próprias e não vêm junto.
+
+[Relate problemas ou sugira melhorias](https://github.com/davisoare55/mov-to-3d/issues/new/choose). Para falhas de segurança, use o [canal privado](SECURITY.md). Veja também o [guia de contribuição](CONTRIBUTING.md) e a [lista de evidências da OpenSSF](docs/best-practices.md).
