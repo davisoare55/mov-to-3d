@@ -146,14 +146,18 @@ class Jobs:
         live = job == self.current and self.process and self.process.poll() is None
         state = data["state"] if live or data["state"] != "running" else "finishing" if job == self.current else "interrupted"
         log = folder / f"{data['step']}.log"
-        text = log.read_bytes()[-6000:].decode(errors="replace") if log.is_file() else ""
+        text = ""
+        if state == "running" and log.is_file() and not log.is_symlink():
+            with log.open("rb") as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 6000))
+                text = stream.read(6000).decode(errors="replace")
         stages = re.findall(r"STUDIO_STAGE=([1-4])", text)
         out = dict(job_id=job, step=data["step"], state=state, video=data["video"], seconds=data.get("seconds") or round(time.time() - data["started"], 1),
                    files={k: str(folder / f) for k, f in (("result", "areas.json"), ("gaussians", "scene.ta4d"), ("blender", "scene.blend")) if (folder / f).is_file()})
         if state == "running" and stages:
             out["stage"] = STAGES[int(stages[-1])]
         if state in ("failed", "timed out"):
-            out["log"] = "\n".join(line for line in text.splitlines() if not line.startswith("STUDIO_STAGE"))[-1500:]
+            out["diagnostic"] = "Inspect the step log locally in the job folder. Review private details before sharing."
         return out
 
     def list(self):

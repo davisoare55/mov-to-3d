@@ -27,7 +27,7 @@ Repeat `--allow` for more folders. Without it, no video can be read. Use `--outp
 
 ### Verify the connection before processing footage
 
-Replace the example paths with absolute paths. Start with only the repository’s `examples` folder. Give each project a separate private `--output` directory to keep job histories apart. Your MCP client may send tool results, including paths and logs, to its provider. Check its privacy settings before using client footage.
+Replace the example paths with absolute paths. Start with only the repository’s `examples` folder. Give each project a separate private `--output` directory to keep job histories apart. Your MCP client may send tool results, including paths and filenames, to its provider. Check its privacy settings before using client footage.
 
 1. Call `check_setup` with `{}`. Confirm the allowed folders and output folder.
 2. Call `inspect_video` with `{"video":"/path/to/mov-to-3d/examples/demo.mp4"}` using the real path. Expect 960 × 540 at 30 fps, 90 frames.
@@ -50,7 +50,7 @@ For other agents, copy the same folder to where that agent reads skills.
 | `check_setup` | Engine, models, Blender and allowed folders | No |
 | `inspect_video` | Size, frame rate and length | No |
 | `start_tracking` | Starts tracking and returns a `job_id` | New files |
-| `get_job` | State, files and, on failure, the end of the log | No |
+| `get_job` | State, files and, on failure, local troubleshooting guidance | No |
 | `list_jobs` | The 50 most recent jobs | No |
 | `cancel_job` | Stops the running job | Keeps finished files |
 | `get_summary` | Tracks with measured, detected, estimated and absent frames | No |

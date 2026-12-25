@@ -44,9 +44,14 @@ def test_track_runs_without_secrets(jobs, clips, tmp_path):
     assert (tmp_path / "out" / job).stat().st_mode & 0o077 == 0
 
 
-def test_failure_shows_log(jobs, clips):
+def test_failure_keeps_log_local(jobs, clips):
     row = finish(jobs, jobs.track(str(clips / "clip.mp4"), names=["broken"])["job_id"])
-    assert row["state"] == "failed" and row["log"] == "no texture to follow"
+    assert row["state"] == "failed" and "diagnostic" in row and "log" not in row
+    log = jobs.folder(row["job_id"]) / (row["step"] + ".log")
+    assert "no texture to follow" in log.read_text()
+    log.write_text("synthetic-private-marker")
+    assert "synthetic-private-marker" not in json.dumps(jobs.list())
+    assert "synthetic-private-marker" not in json.dumps(jobs.describe(row["job_id"]))
     with pytest.raises(ValueError, match="no tracking result"):
         jobs.splats(row["job_id"])
 
