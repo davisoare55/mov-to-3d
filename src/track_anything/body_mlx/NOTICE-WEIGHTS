@@ -1,0 +1,4 @@
+Meta Platforms, Inc. and affiliates: SAM 3D Body DINOv3 and Momentum Human Rig.
+MLX Community: BF16 MLX conversion, mlx-community/sam-3d-body-dinov3-bf16@6d8a283b84c5569c088109589bdf938decf8ad48.
+NetProjects: backbone affine quantization and local packed-model runner. Decoder, heads, and rig tensors retained without quantization.
+See LICENSE (SAM License) and LICENSE-APACHE (Momentum Human Rig).

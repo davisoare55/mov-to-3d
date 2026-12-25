@@ -1,0 +1,16 @@
+# Track Anything Studio
+
+> Local 3D tracking of cameras, objects and people from one video, on Macs with Apple silicon. Mac app, Blender add-on, command line and MCP server. GPL-3.0-or-later.
+
+## Docs
+
+- [README](README.md): what it does, installation, accuracy and limits
+- [For AI agents](docs/agents.md): MCP setup, tools and safe use
+- [Command line](docs/cli.md): every command, with JSON output
+- [Result format](docs/format.md): the track-anything-areas/1 JSON file
+
+## Project
+
+- [AGENTS.md](AGENTS.md): code map and checks
+- [Security](SECURITY.md): protections and private reports
+- [Credits and licences](THIRD_PARTY.md): models and included code

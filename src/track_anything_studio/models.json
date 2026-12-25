@@ -1,0 +1,121 @@
+[
+ {
+  "path": "face_landmarker.task",
+  "url": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+  "size": 3758596,
+  "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+  "license": "Apache-2.0"
+ },
+ {
+  "path": "hand_landmarker.task",
+  "url": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+  "size": 7819105,
+  "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1",
+  "license": "Apache-2.0"
+ },
+ {
+  "path": "pose_landmarker_heavy.task",
+  "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task",
+  "size": 30664242,
+  "sha256": "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b",
+  "license": "Apache-2.0"
+ },
+ {
+  "path": "geocalib-pinhole.tar",
+  "url": "https://github.com/cvg/GeoCalib/releases/download/v1.0/geocalib-pinhole.tar",
+  "size": 116074121,
+  "sha256": "86d6aeacd8bbd974c59ce39f61854e00d36911c732ad89be471476fd708722ac",
+  "license": "CC-BY-4.0"
+ },
+ {
+  "path": "sam2.1_hiera_tiny.pt",
+  "url": "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt",
+  "size": 156008466,
+  "sha256": "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69",
+  "license": "Apache-2.0"
+ },
+ {
+  "path": "da3-small/config.json",
+  "url": "https://huggingface.co/depth-anything/DA3-SMALL/resolve/e08cab65ca0ec38e7826075418411ab90cab4da3/config.json",
+  "size": 1202,
+  "sha256": "a486e29e82b7ab4a7d4cefc1ea4526cfe2ae438a572c8ca98917cfbcde7447d2",
+  "license": "Apache-2.0"
+ },
+ {
+  "path": "da3-small/model.safetensors",
+  "url": "https://huggingface.co/depth-anything/DA3-SMALL/resolve/e08cab65ca0ec38e7826075418411ab90cab4da3/model.safetensors",
+  "size": 137248940,
+  "sha256": "364492e38a3a06d221ac75da7f6621ada3f2361cd24fde11ba79091e9f40efcf",
+  "license": "Apache-2.0"
+ },
+ {
+  "path": "sam3d-body-6bit/config.json",
+  "url": "https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit/resolve/be1a7d48864c036c8cb2e05e8ec4d796105869c4/config.json",
+  "size": 1285,
+  "sha256": "e607b6fe3ade14a235491763f9e4b055790c091a840c9576739441b967b6772e",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam3d-body-6bit/quantization.json",
+  "url": "https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit/resolve/be1a7d48864c036c8cb2e05e8ec4d796105869c4/quantization.json",
+  "size": 9322,
+  "sha256": "09efc6edf02276693289a69aefb25538daca1e3f6f60b45e75e337932f975d8e",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam3d-body-6bit/LICENSE",
+  "url": "https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit/resolve/be1a7d48864c036c8cb2e05e8ec4d796105869c4/LICENSE",
+  "size": 8204,
+  "sha256": "b3a5a0e2d973ab80e6610ccf1cffc40756050d0ace3cd4fec879b3ec290b2e9b",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam3d-body-6bit/NOTICE",
+  "url": "https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit/resolve/be1a7d48864c036c8cb2e05e8ec4d796105869c4/NOTICE",
+  "size": 399,
+  "sha256": "74dbabdebe14e8074e8898622a9c9000397b5af36afd273a3285224a3222b548",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam3d-body-6bit/model.safetensors",
+  "url": "https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit/resolve/be1a7d48864c036c8cb2e05e8ec4d796105869c4/model.safetensors",
+  "size": 1804761962,
+  "sha256": "c3c8d6d68d0d2cbbfe71b6e77db188bd5e7b15b3635be3602f26e420b993d0e7",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam31-mlx/config.json",
+  "url": "https://huggingface.co/appautomaton/sam3.1-multiplex-bf16-mlx/resolve/c087cfe51bfaa98f4d272d416317ecdf5221b8b9/config.json",
+  "size": 25843,
+  "sha256": "4616385e4b21f2e5e22c875b65679185cbccfa95de42542b9166f7dc3d57160f",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam31-mlx/manifest.json",
+  "url": "https://huggingface.co/appautomaton/sam3.1-multiplex-bf16-mlx/resolve/c087cfe51bfaa98f4d272d416317ecdf5221b8b9/manifest.json",
+  "size": 850,
+  "sha256": "140af7d8a7cfeb859dbc908c564bfee531b0ce768c5ec4437b29facbfd97fa93",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam31-mlx/LICENSE",
+  "url": "https://huggingface.co/appautomaton/sam3.1-multiplex-bf16-mlx/resolve/c087cfe51bfaa98f4d272d416317ecdf5221b8b9/LICENSE",
+  "size": 7352,
+  "sha256": "bec48f70bd37bf8280a9d1ebf01642d26086f6122ba735baa08fe03c5a6e7448",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam31-mlx/bpe_simple_vocab_16e6.txt.gz",
+  "url": "https://huggingface.co/appautomaton/sam3.1-multiplex-bf16-mlx/resolve/c087cfe51bfaa98f4d272d416317ecdf5221b8b9/bpe_simple_vocab_16e6.txt.gz",
+  "size": 1356917,
+  "sha256": "924691ac288e54409236115652ad4aa250f48203de50a9e4722a6ecd48d6804a",
+  "license": "SAM License"
+ },
+ {
+  "path": "sam31-mlx/model.safetensors",
+  "url": "https://huggingface.co/appautomaton/sam3.1-multiplex-bf16-mlx/resolve/c087cfe51bfaa98f4d272d416317ecdf5221b8b9/model.safetensors",
+  "size": 1746635267,
+  "sha256": "0af0f7c5fa26c9668ebf39b8b151822587ea5bfb8a001d26653c2df9837e53b9",
+  "license": "SAM License"
+ }
+]

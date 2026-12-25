@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling==1.29.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "track-anything-studio"
+version = "0.5.0"
+description = "Local 3D tracking of cameras, people and objects from one video, for Mac, Blender and AI agents"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Davi Soares" }]
+dependencies = [
+  "hydra-core>=1.3.2",
+  "mcp>=2.4.1,<3",
+  "mediapipe>=0.10.35",
+  "numpy>=2.4",
+  "opencv-contrib-python>=5.0",
+  "pyobjc-framework-coreml>=12",
+  "pyobjc-framework-quartz>=12",
+  "pyobjc-framework-vision>=12",
+  "sam-2",
+  "scipy>=1.17",
+  "torch>=2.10",
+  "torchvision>=0.25",
+]
+
+[project.scripts]
+track-anything = "track_anything_studio.cli:main"
+
+[project.urls]
+Source = "https://github.com/davisoare55/track-anything-studio"
+
+[dependency-groups]
+dev = ["hypothesis>=6.100", "pytest>=9", "ruff>=0.14"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/track_anything_studio"]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+sam-2 = { git = "https://github.com/facebookresearch/sam2.git", rev = "2b90b9f5ceec907a1c18123530e92e794ad901a4" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src/track_anything", "src", "scripts"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 180
+extend-exclude = ["src/track_anything/geocalib", "src/track_anything/body_mlx"]
+
+[tool.ruff.lint]
+select = ["F", "S"]
+# S101 asserts, S311 numeric sampling; subprocess calls use fixed lists without a shell (S603, S607).
+ignore = ["S101", "S311", "S603", "S607"]

@@ -1,0 +1,172 @@
+"""Põe malha, esqueleto, mãos, rosto e objetos do corpo na mesma distância da câmera.
+
+Cada camada nasce com uma régua própria. Todas projetam certo na imagem, porque andar ao longo do raio da
+câmera não muda o pixel, mas de lado elas se separam. A cena dá a escala (uma por tomada, pois a pessoa não
+muda de tamanho) e a malha dá a distância de cada quadro. Tudo aqui é só escala a partir da câmera.
+"""
+import numpy as np
+from scipy.ndimage import gaussian_filter1d, median_filter
+
+PARTS = ("head", "face", "hand", "arm", "foot", "leg", "cabeca", "cabeça", "rosto", "mao", "mão", "pe", "pé", "braco", "braço", "perna")
+NEAR = .04          # distância máxima do corpo na imagem, em fração da altura dele
+HELD = .08          # idem, do objeto até a mão que o segura
+TORSO = (11, 12, 23, 24)
+
+
+def steady(times, values, shots):
+    """Tira tranco de um quadro sem misturar tomadas."""
+    out = np.log(values)
+    for s in np.unique(shots[times]):
+        q = np.flatnonzero(shots[times] == s)
+        if len(q) > 4:
+            out[q] = gaussian_filter1d(median_filter(out[q], 5, mode="nearest"), 1.5, mode="nearest")
+    return np.exp(out)
+
+
+def key_of(world):
+    return next((k for k in ("pontos3d", "pontos_vivos", "centro", "origem") if k in world), None)
+
+
+def unite(result, z):
+    """Muda result e devolve a malha na escala da cena. Sem medida suficiente, não mexe na tomada."""
+    w, areas = result["mundo"], result["areas"]
+    C, R, f, shots = (np.asarray(w[k]) for k in ("origem_camera", "rotacao_camera", "focal_px", "tomada"))
+    middle = np.asarray(result["tamanho"]) / 2
+    frames = z["linhas"][:, 0].astype(int)
+    row = {int(t): j for j, t in enumerate(frames)}
+
+    def seen(a, i, t):
+        """Pontos do alvo na câmera do quadro t."""
+        P = np.asarray(a["mundo"][key_of(a["mundo"])][i], float).reshape(-1, 3)
+        q = (P - C[t]) @ R[t]
+        return np.where((np.isfinite(q).all(1) & (q[:, 2] > 1e-9))[:, None], q, np.nan)
+
+    def flat(q, t):
+        return q[:, :2] / q[:, 2:] * f[t] + middle
+
+    body = areas["Corpo"]
+    start = int(body.get("inicio", 0))
+    trunk = {}
+    for t, j in row.items():
+        i = t - start
+        if not 0 <= i < len(body["estado"]) or body["estado"][i] == "ausente":
+            continue
+        q, J = seen(body, i, t)[list(TORSO)], np.asarray(z["juntas"][j], float)
+        q, J = q[np.isfinite(q).all(1)], J[J[:, 2] > 0]
+        if len(q) < 3 or not len(J):
+            continue
+        near = np.linalg.norm(flat(q, t)[:, None] - flat(J, t)[None], axis=2).argmin(1)
+        trunk[t] = np.median(q[:, 2]), np.median(J[near, 2])
+    scale = np.ones(len(frames))
+    done = set()
+    for s in np.unique(shots[frames]):
+        v = [a / b for t, (a, b) in trunk.items() if shots[t] == s]
+        if len(v) >= 4:
+            scale[shots[frames] == s] = np.median(v)
+            done.add(int(s))
+    if not done:
+        return z
+    z = dict(z)
+    for k in ("malha", "juntas", "origin"):
+        z[k] = (z[k] * scale.reshape(-1, *[1] * (z[k].ndim - 1))).astype(z[k].dtype)
+    z["pose"] = z["pose"].copy()
+    z["pose"][:, :, [0, 1, 2, 7]] *= scale[:, None, None].astype(z["pose"].dtype)
+    z["escala"] = scale.astype(np.float32)
+
+    skin = {}
+
+    def outline(t):
+        if t not in skin:
+            V = np.asarray(z["malha"][row[t]], float)
+            V = V[V[:, 2] > 1e-6]
+            p = flat(V, t)
+            skin[t] = p, V[:, 2], np.ptp(p[:, 1])
+        return skin[t]
+
+    def surface(t, uv):
+        """Distância da pele da frente junto de cada ponto da imagem; nan longe do corpo."""
+        p, d, tall = outline(t)
+        r = NEAR * tall
+        out = np.full(len(uv), np.nan)
+        for n, x in enumerate(uv):
+            if np.isfinite(x).all():
+                q = np.hypot(*(p - x).T) < r
+                if q.sum() >= 5:
+                    out[n] = np.quantile(d[q], .1)
+        return out
+
+    report, hands = {}, []
+
+    def is_part(name, a):
+        return a["tipo"] != "objeto" or name.lower().split("_")[0].split(" ")[0] in PARTS
+
+    def grip(t, uv):
+        """Distância da mão já unida mais próxima na imagem; nan se nenhuma está perto."""
+        best = HELD * outline(t)[2], np.nan
+        for a in hands:
+            i = t - int(a.get("inicio", 0))
+            if 0 <= i < len(a["estado"]) and a["estado"][i] != "ausente":
+                q = seen(a, i, t)
+                gap = np.nanmin(np.linalg.norm(flat(q, t) - uv[0], axis=1), initial=np.inf)
+                if gap < best[0]:
+                    best = gap, np.nanmedian(q[:, 2])
+        return np.full(len(uv), best[1])
+
+    # primeiro o corpo e suas partes; depois os objetos, que podem estar presos a uma mão já no lugar
+    for name, a in sorted(areas.items(), key=lambda row: not is_part(*row)):
+        if a["tipo"] not in ("corpo", "rosto", "mao", "objeto") or key_of(a.get("mundo") or {}) is None:
+            continue
+        part = is_part(name, a)
+        begin, n = int(a.get("inicio", 0)), len(a["estado"])
+        time = begin + np.arange(n)
+        free = np.isin(shots[time], list(done))
+        for r in a.get("fixo", []):
+            if r["estado"] == "fixo" or "movel_desde" in r:
+                free &= (shots[time] != r["tomada"]) | (time >= r.get("movel_desde", len(shots)))
+        live = np.array([i for i in np.flatnonzero(free) if a["estado"][i] != "ausente"], int)
+        at, own, goal = [], [], []
+        for i in live:
+            t = int(time[i])
+            if a is body:
+                if t in trunk:
+                    at.append(i), own.append(trunk[t][0]), goal.append(trunk[t][1] * scale[row[t]])
+                continue
+            if t not in row:
+                continue
+            q = seen(a, i, t)
+            if "visivel" in a and np.shape(a["visivel"][i]) == (len(q),):
+                q = q[np.asarray(a["visivel"][i], bool)]
+            d = (surface if part else grip)(t, flat(q, t))
+            k = np.isfinite(d)
+            if k.any() and k.mean() >= .5:
+                at.append(i), own.append(np.median(q[k, 2])), goal.append(np.median(d[k]))
+        if not len(live) or len(at) < max(3, .6 * len(live)):
+            continue
+        at, own, goal = np.array(at), np.array(own), np.array(goal)
+        gap = np.median(goal / own)
+        if not part and abs(np.log(gap)) > np.log(1.6):
+            continue                    # passa na frente da mão, mas não está nela
+        ratio = steady(time[at], goal, shots) / own
+        factor = np.ones(n)
+        for s in np.unique(shots[time[live]]):
+            i, q = live[shots[time[live]] == s], shots[time[at]] == s
+            if q.any():
+                factor[i] = np.exp(np.interp(i, at[q], np.log(ratio[q])))
+        world, key = a["mundo"], key_of(a["mundo"])
+        for k in {key, "centro", "origem", "pontos3d", "pontos_vivos"} & set(world):
+            P = np.asarray(world[k], float)
+            lead = (-1, *[1] * (P.ndim - 1))
+            centre = C[time].reshape(n, *[1] * (P.ndim - 2), 3)
+            world[k] = centre + (P - centre) * factor.reshape(lead)
+        if "base" in world:
+            world["base"] = np.asarray(world["base"], float) * factor[:, None, None]
+        a["fator_apoio"] = np.asarray(a.get("fator_apoio", np.ones(n)), float) * factor
+        if part and (a["tipo"] == "mao" or name.lower().startswith(("hand", "mao", "mão"))):
+            hands.append(a)
+        report[name] = round(float(1 / gap), 3)
+    body["distancia_malha"] = dict(quadros=frames.tolist(), meio=np.median(z["malha"][:, :, 2], 1).tolist(),
+                                   frente=np.quantile(z["malha"][:, :, 2], .25, 1).tolist())
+    result["polimento"] = {**result.get("polimento", {}), "distancia": dict(
+        escala=[round(float(np.median(scale[shots[frames] == s])), 4) for s in sorted(done)], antes=report)}
+    print("Distância unida à malha: " + ", ".join(f"{k} {v:.2f}" for k, v in report.items()))
+    return z

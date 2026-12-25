@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "Crash in Pillow ImageMath, which this project never calls. No fixed version yet."
+ignoreUntil = 2027-03-31

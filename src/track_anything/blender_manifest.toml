@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+id = "track_anything_studio"
+version = "0.5.0"
+name = "Track Anything Studio"
+tagline = "Track cameras, people and objects from one video"
+maintainer = "Davi Soares"
+type = "add-on"
+website = "https://github.com/davisoare55/track-anything-studio"
+tags = ["Tracking", "Camera"]
+blender_version_min = "4.4.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Read footage and save tracking results"
+
+[build]
+paths = ["__init__.py", "areas_ui.py", "areas_place.py", "areas_splats_ui.py", "jobs.py"]
