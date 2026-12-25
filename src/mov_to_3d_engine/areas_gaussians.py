@@ -145,7 +145,7 @@ def look(result, video, frames, cache, log):
     path = Path(cache) / f"gaussians-{digest(images, keys.tolist())}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
-        python = os.environ.get("TRACK_ANYTHING_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
+        python = os.environ.get("MOV_TO_3D_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             np.save(tmp / "k.npy", images)
@@ -868,7 +868,7 @@ def main(argv=None):
     p.add_argument("video"); p.add_argument("areas"); p.add_argument("saida")
     p.add_argument("--recuperar-cor",action="store_true",help="experimental, usa cor para preencher lacunas de identificação")
     p.add_argument("--passo", type=int, default=4, help="distância em pixels entre gaussians, no lado maior de até 640")
-    p.add_argument("--cache", default=str(Path.home() / "Library/Caches/TrackAnything3D"))
+    p.add_argument("--cache", default=str(Path.home() / "Library/Caches/MOVto3D"))
     p.add_argument("--previa", action="store_true", help="grava também previa.mp4 com o vídeo e a reconstrução lado a lado")
     a = p.parse_args(argv)
     result = json.loads(Path(a.areas).read_text())
@@ -888,9 +888,9 @@ def main(argv=None):
     life = (d["state"] > 0).sum(0) if d is not None else np.zeros(1)
     info = dict(
         ajuste_cor=b["ajuste_cor"], retornos_grupo=b["identidade"], pixels_classificados=b["classificacao"],
-        formato="track-anything-gaussians/0", prototipo=True, origem=dict(video=Path(a.video).name, areas=Path(a.areas).name,
+        formato="mov-to-3d-gaussians/0", prototipo=True, origem=dict(video=Path(a.video).name, areas=Path(a.areas).name,
         areas_sha256=hashlib.sha256(Path(a.areas).read_bytes()).hexdigest()), quadros=result["quadros"], primeiro_quadro=result["primeiro_quadro"], fps=result["fps"],
-        coordenadas="mundo do contrato track-anything-areas/1, X direita, Y baixo, Z frente, escala estimada", quadros_chave=b["keys"].tolist(),
+        coordenadas="mundo do contrato mov-to-3d-areas/1, X direita, Y baixo, Z frente, escala estimada", quadros_chave=b["keys"].tolist(),
         estatico=dict(arquivo="estatico.ply", total=len(s["xyz"]), confirmados_em_2_ou_mais_vistas=int((s["views"] >= 2).sum()), vistos_uma_vez=int((s["views"] < 2).sum())),
         dinamico=None if d is None else dict(arquivo="dinamico.npz", total=len(d["birth"]), grupos_de_pessoa=int(len(np.unique(d["label"]))), aviso="ID de grupo por aparência e continuidade. Pontos perdidos não são recriados por identidade presumida",
             estados={"0": "ausente", "1": "observado", "2": "estimado"}, vivos_por_quadro_mediana=int(np.median((d["state"] > 0).sum(1))),

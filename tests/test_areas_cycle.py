@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 import numpy as np
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"/"track_anything"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"/"mov_to_3d_engine"))
 import areas_cycle as A
 from areas_static import classify,apply_fixed
 from areas_solve import Lens

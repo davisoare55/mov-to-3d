@@ -9,22 +9,23 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SUPPORT = Path.home() / "Library/Application Support/TrackAnything3D"
+SUPPORT = Path.home() / "Library/Application Support/MOVto3D"
 AREAS = {"camera": "camera", "face": "rosto", "hands": "maos", "body": "corpo", "depth": "profundidade"}
 QUALITY = {"light": "leve", "standard": "padrao", "maximum": "maxima"}
-FORMAT = "track-anything-areas/1"
+FORMAT = "mov-to-3d-areas/1"
+OLD_FORMAT = "track-anything-areas/1"  # Results saved before the project was renamed.
 VIDEO = {".mp4", ".mov", ".m4v"}
 MAX_FRAMES = 600
 KEEP = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME", "BLENDER",
-        "TRACK_ANYTHING_MODELS", "TRACK_ANYTHING_SAM31_PYTHON", "TRACK_ANYTHING_PYTHON")
+        "MOV_TO_3D_MODELS", "MOV_TO_3D_SAM31_PYTHON", "MOV_TO_3D_PYTHON")
 
 
 def models_dir():
-    return Path(os.environ.get("TRACK_ANYTHING_MODELS") or SUPPORT / "models").expanduser()
+    return Path(os.environ.get("MOV_TO_3D_MODELS") or SUPPORT / "models").expanduser()
 
 
 def engine_python():
-    return os.environ.get("TRACK_ANYTHING_PYTHON") or str(ROOT / ".venv/bin/python")
+    return os.environ.get("MOV_TO_3D_PYTHON") or str(ROOT / ".venv/bin/python")
 
 
 def environment():
@@ -52,8 +53,8 @@ def new_file(path, suffix):
 
 def load_result(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("formato") != FORMAT:
-        raise ValueError("This is not a Track Anything result")
+    if not isinstance(data, dict) or data.get("formato") not in (FORMAT, OLD_FORMAT):
+        raise ValueError("This is not a MOV to 3D result")
     return data
 
 
@@ -84,7 +85,7 @@ def track_command(video, output, start_frame=0, frames=0, areas=("camera", "dept
         raise ValueError("Ask for at least one area, name or mark")
     if len(surfaces) + len(points) > 40:
         raise ValueError("Use up to 40 marks")
-    cmd = [engine_python(), "-u", str(ROOT / "src/track_anything/areas.py"), str(video), str(output), "--inicio", str(int(start_frame)),
+    cmd = [engine_python(), "-u", str(ROOT / "src/mov_to_3d_engine/areas.py"), str(video), str(output), "--inicio", str(int(start_frame)),
            "--quadros", str(int(frames)), "--pessoas", str(int(people)), "--qualidade", QUALITY[quality],
            "--chao", "nao" if ground == "none" else ground, "--areas", *(AREAS[a] for a in areas)]
     if names:
@@ -104,7 +105,7 @@ def track_command(video, output, start_frame=0, frames=0, areas=("camera", "dept
 
 
 def splats_command(video, result, output, light=False):
-    return [engine_python(), "-u", str(ROOT / "src/track_anything/areas_splats.py"), str(video), str(result), str(output)] + (["--leve"] if light else [])
+    return [engine_python(), "-u", str(ROOT / "src/mov_to_3d_engine/areas_splats.py"), str(video), str(result), str(output)] + (["--leve"] if light else [])
 
 
 def blender_command(video, result, output, splats=None):
@@ -146,7 +147,7 @@ def read_track(path, name, start=0, count=30):
     """Per-frame position and rotation in camera space (x right, y down, z forward), already scaled to the scene."""
     if start < 0 or not 1 <= count <= 120:
         raise ValueError("Read 1 to 120 frames at a time")
-    sys.path.insert(0, str(ROOT / "src/track_anything"))
+    sys.path.insert(0, str(ROOT / "src/mov_to_3d_engine"))
     try:
         from areas_place import place
     finally:
@@ -178,7 +179,7 @@ def read_track(path, name, start=0, count=30):
 def doctor():
     """What is installed. Read only."""
     from .models import status
-    sam31 = Path(os.environ.get("TRACK_ANYTHING_SAM31_PYTHON") or ROOT / ".venv-sam31/bin/python")
+    sam31 = Path(os.environ.get("MOV_TO_3D_SAM31_PYTHON") or ROOT / ".venv-sam31/bin/python")
     blender = os.environ.get("BLENDER") or "/Applications/Blender.app/Contents/MacOS/Blender"
     version = None
     if found := shutil.which(blender) or shutil.which("blender"):

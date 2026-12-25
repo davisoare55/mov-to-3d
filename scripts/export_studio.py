@@ -30,12 +30,12 @@ def export(result, video, dest, splats=None, timeout=900):
     if dest.suffix != ".blend" or dest.exists() or dest.is_symlink() or not dest.parent.is_dir():
         raise ValueError("Escolha um nome novo terminado em .blend, em uma pasta que existe.")
     data = json.loads(result.read_text(encoding="utf-8"))
-    if data.get("formato") != "track-anything-areas/1" or not video.is_file() or "Camera" not in data["areas"]:
+    if data.get("formato") not in ("mov-to-3d-areas/1", "track-anything-areas/1") or not video.is_file() or "Camera" not in data["areas"]:
         raise ValueError("Confira o vídeo e o resultado: a cena precisa da câmera rastreada.")
     blender = find_blender()
     if not blender:
         raise ValueError("Blender não encontrado. Instale em Aplicativos ou informe a variável BLENDER.")
-    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".track-anything-") as tmp:
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".mov-to-3d-") as tmp:
         pack = ""
         if splats:
             pack = Path(tmp) / "gaussians.npz"

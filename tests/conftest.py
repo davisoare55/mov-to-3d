@@ -17,7 +17,7 @@ if "slow" in args:
     time.sleep(60)
 if "broken" in args:
     print("no texture to follow"); sys.exit(3)
-json.dump({{"formato": "track-anything-areas/1", "video": args[1], "tamanho": [64, 48], "fps": 30, "primeiro_quadro": 0, "quadros": 3,
+json.dump({{"formato": "mov-to-3d-areas/1", "video": args[1], "tamanho": [64, 48], "fps": 30, "primeiro_quadro": 0, "quadros": 3,
   "focal_px": 60, "mundo": {{"rotacao_camera": [[[1, 0, 0], [0, 1, 0], [0, 0, 1]]] * 3, "origem_camera": [[0, 0, 0]] * 3,
   "focal_px": [60] * 3, "tomada": [0] * 3}}, "avisos": ["one camera"], "areas": {{"Camera": {{"tipo": "camera",
   "R": [[[1, 0, 0], [0, 1, 0], [0, 0, 1]]] * 3, "t": [[0, 0, 0]] * 3, "estado": ["medida", "estimada", "medida"],
@@ -42,6 +42,6 @@ def fake_engine(tmp_path, monkeypatch):
     path = tmp_path / "engine"
     path.write_text(FAKE.format(python=sys.executable))
     path.chmod(0o755)
-    monkeypatch.setenv("TRACK_ANYTHING_PYTHON", str(path))
+    monkeypatch.setenv("MOV_TO_3D_PYTHON", str(path))
     monkeypatch.setenv("SECRET_TOKEN", "must-not-leak")
     return path

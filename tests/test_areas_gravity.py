@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "src/track_anything"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "src/mov_to_3d_engine"))
 import areas_gravity as G
 
 UP = np.array([0., -np.cos(.3), -np.sin(.3)])

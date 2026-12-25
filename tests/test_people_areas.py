@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 import numpy as np
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"src"/"track_anything"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"src"/"mov_to_3d_engine"))
 from areas_people import associate
 
 

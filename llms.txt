@@ -1,4 +1,4 @@
-# Track Anything 3D
+# MOV to 3D
 
 > Local 3D tracking of cameras, objects and people from one video, on Macs with Apple silicon. Mac app, Blender add-on, command line and MCP server. GPL-3.0-or-later.
 
@@ -7,7 +7,7 @@
 - [README](README.md): what it does, installation, accuracy and limits
 - [For AI agents](docs/agents.md): MCP setup, tools and safe use
 - [Command line](docs/cli.md): every command, with JSON output
-- [Result format](docs/format.md): the track-anything-areas/1 JSON file
+- [Result format](docs/format.md): the mov-to-3d-areas/1 JSON file
 
 ## Project
 

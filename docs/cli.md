@@ -1,6 +1,6 @@
 # Command line
 
-Run commands from the repository with `uv run track-anything`, or call `.venv/bin/track-anything` from anywhere. Results go to stdout as JSON and messages go to stderr. Existing files are never replaced.
+Run commands from the repository with `uv run mov-to-3d`, or call `.venv/bin/mov-to-3d` from anywhere. Results go to stdout as JSON and messages go to stderr. Existing files are never replaced.
 
 | Command | What it does |
 | --- | --- |
@@ -33,15 +33,15 @@ In marks, frame 0 is the start of the range.
 ## Example
 
 ```bash
-uv run track-anything track shot.mov shot.json --areas camera depth face hands body --people 2
-uv run track-anything gaussians shot.mov shot.json shot.ta4d
-uv run track-anything blender shot.mov shot.json shot.blend --gaussians shot.ta4d
+uv run mov-to-3d track shot.mov shot.json --areas camera depth face hands body --people 2
+uv run mov-to-3d gaussians shot.mov shot.json shot.ta4d
+uv run mov-to-3d blender shot.mov shot.json shot.blend --gaussians shot.ta4d
 ```
 
 ## Settings
 
 | Variable | Use |
 | --- | --- |
-| `TRACK_ANYTHING_MODELS` | Another models folder |
+| `MOV_TO_3D_MODELS` | Another models folder |
 | `BLENDER` | Path of the Blender program |
-| `TRACK_ANYTHING_PYTHON`, `TRACK_ANYTHING_SAM31_PYTHON` | Other Python environments |
+| `MOV_TO_3D_PYTHON`, `MOV_TO_3D_SAM31_PYTHON` | Other Python environments |

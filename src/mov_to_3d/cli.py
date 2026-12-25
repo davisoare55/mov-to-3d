@@ -1,4 +1,4 @@
-"""track-anything: the engine from the terminal, with JSON output for scripts and agents."""
+"""mov-to-3d: the engine from the terminal, with JSON output for scripts and agents."""
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from . import __version__, engine
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="track-anything", description=__doc__)
+    p = argparse.ArgumentParser(prog="mov-to-3d", description=__doc__)
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="action", required=True)
     sub.add_parser("doctor", help="show what is installed").add_argument("--verify-models", action="store_true", help="recompute every SHA-256")

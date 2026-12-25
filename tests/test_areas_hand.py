@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "src/track_anything"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "src/mov_to_3d_engine"))
 
 
 def test_faixa_na_borda_entre_quadros_bons_fica():

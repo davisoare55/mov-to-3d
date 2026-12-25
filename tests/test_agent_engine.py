@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from track_anything_3d import cli, engine, models
+from mov_to_3d import cli, engine, models
 
 
 def command(**options):

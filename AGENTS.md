@@ -2,16 +2,16 @@
 
 ## Using the tool
 
-- Prefer the MCP server (`track-anything mcp --allow FOLDER`). Without MCP, use the `track-anything` commands: they print JSON on stdout and messages on stderr. See `docs/agents.md` and `docs/cli.md`.
-- Start with `track-anything doctor`. If models are missing, ask the user to read `THIRD_PARTY.md` and run `track-anything models --accept-licenses`. Do not accept licences for them.
+- Prefer the MCP server (`mov-to-3d mcp --allow FOLDER`). Without MCP, use the `mov-to-3d` commands: they print JSON on stdout and messages on stderr. See `docs/agents.md` and `docs/cli.md`.
+- Start with `mov-to-3d doctor`. If models are missing, ask the user to read `THIRD_PARTY.md` and run `mov-to-3d models --accept-licenses`. Do not accept licences for them.
 - Report measured, detected, estimated and absent frames. Never describe distances as real measurements.
 
 ## Changing the code
 
-- `src/track_anything/`: engine and Blender add-on. `areas.py` is the entry point, `areas_splats.py` builds gaussians, `areas_ui.py` is the Blender panel.
-- `src/track_anything_3d/`: command line, MCP server, model downloads.
+- `src/mov_to_3d_engine/`: engine and Blender add-on. `areas.py` is the entry point, `areas_splats.py` builds gaussians, `areas_ui.py` is the Blender panel.
+- `src/mov_to_3d/`: command line, MCP server, model downloads.
 - `scripts/`: setup and Blender export. `app/Studio.swift`: the Mac app.
-- `src/track_anything/geocalib/` and `body_mlx/`: code from other projects. Change as little as possible and record it in `THIRD_PARTY.md`.
+- `src/mov_to_3d_engine/geocalib/` and `body_mlx/`: code from other projects. Change as little as possible and record it in `THIRD_PARTY.md`.
 - Two environments: `.venv` (Python 3.12) and `.venv-sam31` (Python 3.13, `envs/sam31`). Do not merge them.
 - Result keys and engine options are in Portuguese and are part of the format. Do not rename them.
 

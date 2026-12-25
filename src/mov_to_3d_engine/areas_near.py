@@ -84,7 +84,7 @@ class Lens:
 def search(imgs, frames, log=print):
     """{quadro: [(mão, nota)]} das mãos ligadas à pessoa do centro da lupa."""
     from areas_sensor import MODELS
-    python = Path(os.environ.get("TRACK_ANYTHING_SAM31_PYTHON", Path(__file__).resolve().parents[2] / ".venv-sam31/bin/python"))
+    python = Path(os.environ.get("MOV_TO_3D_SAM31_PYTHON", Path(__file__).resolve().parents[2] / ".venv-sam31/bin/python"))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         np.save(tmp / "k.npy", np.stack([imgs[f] for f in frames]))

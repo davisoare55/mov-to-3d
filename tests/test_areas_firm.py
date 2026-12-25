@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "track_anything"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mov_to_3d_engine"))
 from areas_firm import firm
 from areas_solve import Lens
 from areas_target import beside

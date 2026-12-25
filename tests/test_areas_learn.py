@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "track_anything"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mov_to_3d_engine"))
 torch = pytest.importorskip("torch")
 if not torch.backends.mps.is_available():
     pytest.skip("precisa da placa de vídeo", allow_module_level=True)

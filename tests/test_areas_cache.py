@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "track_anything"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mov_to_3d_engine"))
 import areas_people  # noqa: E402
 import areas_sensor as S  # noqa: E402
 
@@ -122,7 +122,7 @@ def test_deferred_keys_and_independent_world_cache(lab,monkeypatch):
             jobs.append("depth")
             np.savez(job["out"], times="ok", depth=np.ones((n,2,2)))
         return SimpleNamespace(returncode=0)
-    monkeypatch.setenv("TRACK_ANYTHING_SAM31_PYTHON",sys.executable)
+    monkeypatch.setenv("MOV_TO_3D_SAM31_PYTHON",sys.executable)
     monkeypatch.setattr(subprocess,"run",worker)
     monkeypatch.setattr(cv2,"VideoCapture",lambda *a:pytest.fail("decodificação repetida"))
     S.world_once(data,"unused",cache=cache)
@@ -144,7 +144,7 @@ def test_decoder_released_on_failure(tmp_path,monkeypatch):
         def set(self,*args): pass
         def read(self): return False,None
         def release(self): released.append(True)
-    monkeypatch.setenv("TRACK_ANYTHING_SAM31_PYTHON",sys.executable)
+    monkeypatch.setenv("MOV_TO_3D_SAM31_PYTHON",sys.executable)
     monkeypatch.setattr(cv2,"VideoCapture",lambda *args:Failed())
     with pytest.raises(ValueError,match="quadro-chave"):
         S.world_once(dict(n=8,first=0,key="err"),"unused",cache=tmp_path)

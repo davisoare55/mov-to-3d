@@ -20,7 +20,7 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `track-anything doctor`
+      label: Output of `mov-to-3d doctor`
       description: Remove folder names you do not want to share.
       render: json
   - type: input

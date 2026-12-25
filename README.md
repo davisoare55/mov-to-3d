@@ -1,8 +1,8 @@
-# Track Anything 3D
+# MOV to 3D
 
-**Turn one ordinary video into an editable 3D scene: camera, objects, people, hands and faces. Runs on your Mac, and AI agents can drive it.**
+**Turn one ordinary video (MOV, MP4 or M4V) into an editable 3D scene: camera, objects, people, hands and faces. Runs on your Mac, and AI agents can drive it.**
 
-[![CI](https://github.com/davisoare55/track-anything-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/track-anything-3d/actions/workflows/ci.yml)
+[![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)
 
@@ -26,23 +26,23 @@ There are four ways in, all on the same engine: a Mac app, a Blender add-on, a c
 You need a Mac with Apple silicon, [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 10 GB free. Blender 4.4 or newer is optional.
 
 ```bash
-git clone https://github.com/davisoare55/track-anything-3d.git
-cd track-anything-3d
+git clone https://github.com/davisoare55/mov-to-3d.git
+cd mov-to-3d
 scripts/setup.sh
 ```
 
 The models are a separate step, because some have their own licences. Read [THIRD_PARTY.md](THIRD_PARTY.md), then:
 
 ```bash
-uv run track-anything models --accept-licenses
-uv run track-anything doctor
+uv run mov-to-3d models --accept-licenses
+uv run mov-to-3d doctor
 ```
 
 Track the demo clip in this repository:
 
 ```bash
-uv run track-anything track examples/demo.mp4 demo.json --names cup
-uv run track-anything blender examples/demo.mp4 demo.json demo.blend
+uv run mov-to-3d track examples/demo.mp4 demo.json --names cup
+uv run mov-to-3d blender examples/demo.mp4 demo.json demo.blend
 ```
 
 No models yet? `examples/demo.areas.json` is a finished result, ready for the `blender` and `summary` commands.
@@ -51,7 +51,7 @@ No models yet? `examples/demo.areas.json` is a finished result, ready for the `b
 
 ```bash
 app/build.sh
-open "app/Track Anything 3D.app"
+open "app/MOV to 3D.app"
 ```
 
 It needs Apple's command line tools (`xcode-select --install`). The interface is in Portuguese for now. English is a welcome [contribution](CONTRIBUTING.md).
@@ -59,10 +59,10 @@ It needs Apple's command line tools (`xcode-select --install`). The interface is
 ### Blender add-on
 
 ```bash
-/Applications/Blender.app/Contents/MacOS/Blender --command extension build --source-dir src/track_anything
+/Applications/Blender.app/Contents/MacOS/Blender --command extension build --source-dir src/mov_to_3d_engine
 ```
 
-Install the `.zip` from Blender's preferences, then set the add-on's *Track Anything 3D folder* to this repository.
+Install the `.zip` from Blender's preferences, then set the add-on's *MOV to 3D folder* to this repository.
 
 ## Use it from an AI agent
 
@@ -71,8 +71,8 @@ Add this to your MCP client, with your own paths:
 ```json
 {
   "mcpServers": {
-    "track-anything": {
-      "command": "/path/to/track-anything-3d/.venv/bin/track-anything",
+    "mov-to-3d": {
+      "command": "/path/to/mov-to-3d/.venv/bin/mov-to-3d",
       "args": ["mcp", "--allow", "/path/to/your/videos"]
     }
   }
@@ -106,7 +106,7 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 
 ## Privacy
 
-Your videos stay on your Mac. There is no account, no telemetry and no upload. The network is used only by `scripts/setup.sh` and `track-anything models`. Intermediate files are kept in `~/Library/Caches/TrackAnything3D`, which you can delete at any time.
+Your videos stay on your Mac. There is no account, no telemetry and no upload. The network is used only by `scripts/setup.sh` and `mov-to-3d models`. Intermediate files are kept in `~/Library/Caches/MOVto3D`, which you can delete at any time.
 
 ## Contributing and licence
 
@@ -114,4 +114,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as d
 
 The code is [GPL-3.0-or-later](LICENSE). Models are not included and keep their own licences: the SAM licence, for example, allows commercial use but forbids military use. Credits are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
-This project is not affiliated with [gaomingqi/Track-Anything](https://github.com/gaomingqi/Track-Anything), a separate research project for video segmentation.

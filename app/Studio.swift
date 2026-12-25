@@ -7,14 +7,14 @@ import CryptoKit
 
 /// Pasta do repositório: variável de ambiente, valor gravado pelo build.sh ou as pastas acima do app.
 let root:URL = {
- let engine="src/track_anything/areas.py"
- var options=[ProcessInfo.processInfo.environment["TRACK_ANYTHING_ROOT"],Bundle.main.object(forInfoDictionaryKey:"TrackAnythingRoot") as? String].compactMap{$0}.map{URL(fileURLWithPath:$0)}
+ let engine="src/mov_to_3d_engine/areas.py"
+ var options=[ProcessInfo.processInfo.environment["MOV_TO_3D_ROOT"],Bundle.main.object(forInfoDictionaryKey:"MOVto3DRoot") as? String].compactMap{$0}.map{URL(fileURLWithPath:$0)}
  var up=Bundle.main.bundleURL
  for _ in 0..<4{up.deleteLastPathComponent();options.append(up)}
  return options.first{FileManager.default.fileExists(atPath:$0.appendingPathComponent(engine).path)} ?? up
 }()
 /// Resultados e cenas geradas ficam fora do repositório.
-let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("TrackAnything3D")
+let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("MOVto3D")
 typealias V = SIMD3<Double>
 typealias M = [[Double]]
 func vec(_ a:[Double])->V { a.count==3 ? V(a[0],a[1],a[2]) : .zero }
@@ -461,7 +461,7 @@ final class Studio:ObservableObject {
     r.apply(self);base=r
     if r.floor=="nao" || r.floor=="auto" || d.areas[r.floor]?.tipo=="superficie"{floor=r.floor}
    }else{status="Resultado anterior sem configuração salva. Para editar, marque e rastreie o trecho novamente."}
-  }catch{status="Arquivo inválido. Abra um resultado salvo pelo Track Anything 3D."}
+  }catch{status="Arquivo inválido. Abra um resultado salvo pelo MOV to 3D."}
  }
  func choose(_ json:Bool){
   pause();let p=NSOpenPanel();p.allowedContentTypes=json ? [.json]:[.movie,.video];p.allowsMultipleSelection=false
@@ -521,7 +521,7 @@ final class Studio:ObservableObject {
   pause()
   let task=Process()
   task.executableURL=root.appendingPathComponent(".venv/bin/python")
-  task.arguments=["-u",root.appendingPathComponent("src/track_anything/areas_splats.py").path,file.path,result.path,dest.path]+(light4D ? ["--leve"]:[])
+  task.arguments=["-u",root.appendingPathComponent("src/mov_to_3d_engine/areas_splats.py").path,file.path,result.path,dest.path]+(light4D ? ["--leve"]:[])
   task.currentDirectoryURL=root
   task.standardOutput=FileHandle.nullDevice
   task.terminationHandler={ [weak self] t in DispatchQueue.main.async{
@@ -558,7 +558,7 @@ final class Studio:ObservableObject {
   var recipe=refine ? base! : SessionRecipe(self,digest)
   recipe.floor=refine || ground=="nao" ? ground:"auto"
   let snapshot=recipe
-  var args=["-u",root.appendingPathComponent("src/track_anything/areas.py").path,file.path,u.path,"--inicio",String(Int((start*fps).rounded())),"--quadros",String(frames),"--pessoas",String(recipe.people),"--qualidade",recipe.quality,"--areas","camera"]
+  var args=["-u",root.appendingPathComponent("src/mov_to_3d_engine/areas.py").path,file.path,u.path,"--inicio",String(Int((start*fps).rounded())),"--quadros",String(frames),"--pessoas",String(recipe.people),"--qualidade",recipe.quality,"--areas","camera"]
   let wanted=namedAreas(recipe.names)
   if recipe.face || wanted.contains("rosto"){args.append("rosto")};if recipe.hands || wanted.contains("maos"){args.append("maos")};if recipe.body || wanted.contains("corpo"){args.append("corpo")};if recipe.deep{args.append("profundidade");if recipe.fine{args.append("--refinar-distancias")}}
   if recipe.cycle{args+=["--ciclo","auto"]}
@@ -984,7 +984,7 @@ struct Panel:View {
   VStack(spacing:0){
    HStack(spacing:14){
     Image(systemName:"viewfinder").font(.title).foregroundColor(mint)
-    Text("Track Anything 3D").font(.title3.bold())
+    Text("MOV to 3D").font(.title3.bold())
     Divider().frame(height:18)
     Text(s.file.lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
     Spacer()
@@ -1288,7 +1288,7 @@ extension Panel {
  // O estado mora no app, não na janela: fechar, minimizar ou reabrir mostra o mesmo trabalho.
  @NSApplicationDelegateAdaptor(Keeper.self) var keeper
  @StateObject var studio=Studio(restoring:true)
- var body:some Scene{Window("Track Anything 3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
+ var body:some Scene{Window("MOV to 3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
 }
 final class Keeper:NSObject,NSApplicationDelegate {
  weak var studio:Studio?

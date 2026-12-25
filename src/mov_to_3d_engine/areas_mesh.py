@@ -28,7 +28,7 @@ def bodies(video, first, rows, cache, log=print, full=False, only=None):
     path = Path(cache) / f"corpo3d-{digest(rows, str(Path(video).resolve()), stat.st_size, stat.st_mtime_ns, first, code.read_text(), *(() if only is None else (only,)))}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
-        python = os.environ.get("TRACK_ANYTHING_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
+        python = os.environ.get("MOV_TO_3D_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             extra = {}

@@ -1,6 +1,6 @@
-# Track Anything 3D
+# MOV to 3D
 
-**Transforme um vídeo comum em uma cena 3D editável: câmera, objetos, pessoas, mãos e rostos. Roda no seu Mac, e agentes de IA também podem usar.**
+**Transforme um vídeo comum (MOV, MP4 ou M4V) em uma cena 3D editável: câmera, objetos, pessoas, mãos e rostos. Roda no seu Mac, e agentes de IA também podem usar.**
 
 ![Pontos rastreados no vídeo, ao lado da cena 3D](docs/images/tracking.gif)
 
@@ -20,17 +20,17 @@
 É preciso um Mac com chip Apple, [uv](https://docs.astral.sh/uv/getting-started/installation/) e cerca de 10 GB livres. O Blender 4.4 ou mais novo é opcional.
 
 ```bash
-git clone https://github.com/davisoare55/track-anything-3d.git
-cd track-anything-3d
+git clone https://github.com/davisoare55/mov-to-3d.git
+cd mov-to-3d
 scripts/setup.sh
 ```
 
 Leia as licenças dos modelos em [THIRD_PARTY.md](THIRD_PARTY.md) e depois:
 
 ```bash
-uv run track-anything models --accept-licenses
+uv run mov-to-3d models --accept-licenses
 app/build.sh
-open "app/Track Anything 3D.app"
+open "app/MOV to 3D.app"
 ```
 
 ## Agentes de IA

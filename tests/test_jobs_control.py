@@ -12,7 +12,7 @@ import types
 import pytest
 
 ROOT = Path(__file__).parents[1]
-TRACK = ROOT / "src" / "track_anything"
+TRACK = ROOT / "src" / "mov_to_3d_engine"
 
 spec = importlib.util.spec_from_file_location("jobs_under_test", TRACK / "jobs.py")
 jobs = importlib.util.module_from_spec(spec)

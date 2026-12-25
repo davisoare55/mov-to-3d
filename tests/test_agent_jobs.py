@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from track_anything_3d.jobs import Jobs
+from mov_to_3d.jobs import Jobs
 
 
 @pytest.fixture

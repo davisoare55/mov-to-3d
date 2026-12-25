@@ -1,6 +1,6 @@
 """Áreas no Blender: o mesmo motor do comando areas.py, com painel e montagem editável.
 
-Agentes: montar(caminho_json, video) dentro do Blender. Pessoas: painel Track Anything > Áreas.
+Agentes: montar(caminho_json, video) dentro do Blender. Pessoas: painel MOV to 3D > Áreas.
 """
 import json
 import math
@@ -118,7 +118,7 @@ def montar(path, video=None, scene=None):
     """Cria uma coleção editável a partir do JSON. Não mexe no que já existe na cena."""
     scene = scene or bpy.context.scene
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("formato") != "track-anything-areas/1":
+    if data.get("formato") not in ("mov-to-3d-areas/1", "track-anything-areas/1"):
         raise ValueError("Este arquivo não é um resultado de Áreas")
     data = place(data)
     areas, n = data["areas"], data["quadros"]
@@ -276,7 +276,7 @@ def _targets(self, context):
     return _targets.items
 
 
-class TRACKANYTHING_PG_areas(bpy.types.PropertyGroup):
+class MOVTO3D_PG_areas(bpy.types.PropertyGroup):
     video: bpy.props.StringProperty(name="Vídeo", subtype="FILE_PATH", description="Vídeo a rastrear. Vazio usa o vídeo de fundo da câmera")
     first: bpy.props.IntProperty(name="Do quadro", default=1, min=1, description="Quadro do vídeo em que o trecho começa")
     count: bpy.props.IntProperty(name="Quadros", default=90, min=3, max=600, description="Duração do trecho em quadros")
@@ -295,7 +295,7 @@ class TRACKANYTHING_PG_areas(bpy.types.PropertyGroup):
 
 
 def source_video(scene):
-    cfg = scene.track_anything_areas
+    cfg = scene.mov_to_3d_areas
     if cfg.video:
         return Path(bpy.path.abspath(cfg.video)).expanduser()
     if scene.camera and scene.camera.type == "CAMERA":
@@ -306,7 +306,7 @@ def source_video(scene):
 
 
 def command(scene, output):
-    cfg = scene.track_anything_areas
+    cfg = scene.mov_to_3d_areas
     video = source_video(scene)
     if video is None or not video.is_file():
         raise ValueError("Escolha um vídeo")
@@ -318,7 +318,7 @@ def command(scene, output):
     marks = json.loads(cfg.marks)
     if not on and not names and not marks:
         raise ValueError("Escolha ao menos uma área")
-    cmd = [python, str(engine_root() / "src/track_anything/areas.py"), str(video), str(output), "--inicio", str(cfg.first - 1),
+    cmd = [python, str(engine_root() / "src/mov_to_3d_engine/areas.py"), str(video), str(output), "--inicio", str(cfg.first - 1),
            "--quadros", str(cfg.count), "--qualidade", cfg.quality, "--areas", *on]
     if names:
         cmd += ["--nomes", *names]
@@ -334,8 +334,8 @@ def command(scene, output):
     return cmd, video
 
 
-class TRACKANYTHING_OT_areas(bpy.types.Operator):
-    bl_idname = "track_anything.areas"
+class MOVTO3D_OT_areas(bpy.types.Operator):
+    bl_idname = "mov_to_3d_engine.areas"
     bl_label = "Rastrear áreas"
     bl_description = "Lê o vídeo uma vez e monta em 3D as áreas escolhidas. Repetir reaproveita a leitura. Esc cancela"
     bl_options = {"REGISTER", "UNDO"}
@@ -346,7 +346,7 @@ class TRACKANYTHING_OT_areas(bpy.types.Operator):
         return not cls.running
 
     def execute(self, context):
-        self.cfg = context.scene.track_anything_areas
+        self.cfg = context.scene.mov_to_3d_areas
         self.scene = context.scene
         self.tmp = tempfile.TemporaryDirectory()
         self.output = Path(self.tmp.name) / "areas.json"
@@ -426,8 +426,8 @@ def to_pixel(context, x, y):
     return (u * r.resolution_x, v * r.resolution_y) if 0 <= u <= 1 and 0 <= v <= 1 else None
 
 
-class TRACKANYTHING_OT_areas_mark(bpy.types.Operator):
-    bl_idname = "track_anything.areas_mark"
+class MOVTO3D_OT_areas_mark(bpy.types.Operator):
+    bl_idname = "mov_to_3d_engine.areas_mark"
     bl_label = "Marcar no vídeo"
     bl_description = "Na vista da câmera: um clique marca um ponto; dois cliques, em cantos opostos, marcam uma superfície"
     bl_options = {"REGISTER", "UNDO"}
@@ -458,7 +458,7 @@ class TRACKANYTHING_OT_areas_mark(bpy.types.Operator):
             if len(self.clicks) == (1 if self.kind == "PONTO" else 2):
                 a, b = self.clicks[0], self.clicks[-1]
                 v = list(a) if self.kind == "PONTO" else [min(a[0], b[0]), min(a[1], b[1]), abs(a[0] - b[0]), abs(a[1] - b[1])]
-                cfg = context.scene.track_anything_areas
+                cfg = context.scene.mov_to_3d_areas
                 cfg.marks = json.dumps([*json.loads(cfg.marks), dict(f=context.scene.frame_current, v=v)])
                 return self.end(context, {"FINISHED"})
             return {"RUNNING_MODAL"}
@@ -470,19 +470,19 @@ class TRACKANYTHING_OT_areas_mark(bpy.types.Operator):
         return result
 
 
-class TRACKANYTHING_OT_areas_clear(bpy.types.Operator):
-    bl_idname = "track_anything.areas_clear"
+class MOVTO3D_OT_areas_clear(bpy.types.Operator):
+    bl_idname = "mov_to_3d_engine.areas_clear"
     bl_label = "Limpar marcas"
     bl_description = "Remove os pontos e superfícies marcados. Os rastreios já feitos continuam na cena"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        context.scene.track_anything_areas.marks = "[]"
+        context.scene.mov_to_3d_areas.marks = "[]"
         return {"FINISHED"}
 
 
-class TRACKANYTHING_OT_areas_attach(bpy.types.Operator):
-    bl_idname = "track_anything.areas_attach"
+class MOVTO3D_OT_areas_attach(bpy.types.Operator):
+    bl_idname = "mov_to_3d_engine.areas_attach"
     bl_label = "Prender selecionados"
     bl_description = "Os objetos selecionados passam a seguir o rastreio, sem sair de onde estão neste quadro"
     bl_options = {"REGISTER", "UNDO"}
@@ -492,7 +492,7 @@ class TRACKANYTHING_OT_areas_attach(bpy.types.Operator):
         return bool(context.selected_objects)
 
     def execute(self, context):
-        target = context.scene.objects.get(context.scene.track_anything_areas.target)
+        target = context.scene.objects.get(context.scene.mov_to_3d_areas.target)
         if target is None:
             self.report({"ERROR"}, "Escolha onde prender")
             return {"CANCELLED"}
@@ -512,15 +512,15 @@ class TRACKANYTHING_OT_areas_attach(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class TRACKANYTHING_PT_areas(bpy.types.Panel):
+class MOVTO3D_PT_areas(bpy.types.Panel):
     bl_label = "Áreas"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Track Anything 3D"
-    bl_parent_id = "TRACKANYTHING_PT_main"
+    bl_category = "MOV to 3D"
+    bl_parent_id = "MOVTO3D_PT_main"
 
     def draw(self, context):
-        cfg, col = context.scene.track_anything_areas, self.layout.column()
+        cfg, col = context.scene.mov_to_3d_areas, self.layout.column()
         col.prop(cfg, "video")
         row = col.row(align=True)
         row.prop(cfg, "first"); row.prop(cfg, "count")
@@ -529,48 +529,48 @@ class TRACKANYTHING_PT_areas(bpy.types.Panel):
             grid.prop(cfg, a, toggle=True)
         col.prop(cfg, "names")
         row = col.row(align=True)
-        row.operator(TRACKANYTHING_OT_areas_mark.bl_idname, text="Marcar ponto").kind = "PONTO"
-        row.operator(TRACKANYTHING_OT_areas_mark.bl_idname, text="Marcar superfície").kind = "SUPERFICIE"
+        row.operator(MOVTO3D_OT_areas_mark.bl_idname, text="Marcar ponto").kind = "PONTO"
+        row.operator(MOVTO3D_OT_areas_mark.bl_idname, text="Marcar superfície").kind = "SUPERFICIE"
         marks = json.loads(cfg.marks)
         if marks:
             row = col.row()
             row.label(text=f"{len(marks)} marca(s)")
-            row.operator(TRACKANYTHING_OT_areas_clear.bl_idname, text="", icon="X")
+            row.operator(MOVTO3D_OT_areas_clear.bl_idname, text="", icon="X")
         big = col.row(); big.scale_y = 1.5
-        big.operator(TRACKANYTHING_OT_areas.bl_idname, icon="PLAY")
+        big.operator(MOVTO3D_OT_areas.bl_idname, icon="PLAY")
         if cfg.status:
             col.label(text=cfg.status)
         if any("ta_area" in o for o in context.scene.objects):
             box = col.box()
             box.prop(cfg, "target")
-            box.operator(TRACKANYTHING_OT_areas_attach.bl_idname)
+            box.operator(MOVTO3D_OT_areas_attach.bl_idname)
 
 
-class TRACKANYTHING_PT_areas_more(bpy.types.Panel):
+class MOVTO3D_PT_areas_more(bpy.types.Panel):
     bl_label = "Ajustes"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Track Anything 3D"
-    bl_parent_id = "TRACKANYTHING_PT_areas"
+    bl_category = "MOV to 3D"
+    bl_parent_id = "MOVTO3D_PT_areas"
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
-        cfg, col = context.scene.track_anything_areas, self.layout.column()
+        cfg, col = context.scene.mov_to_3d_areas, self.layout.column()
         for p in ("quality", "focal", "masks"):
             col.prop(cfg, p)
 
 
-CLASSES = (TRACKANYTHING_PG_areas, TRACKANYTHING_OT_areas, TRACKANYTHING_OT_areas_mark, TRACKANYTHING_OT_areas_clear,
-           TRACKANYTHING_OT_areas_attach, TRACKANYTHING_PT_areas, TRACKANYTHING_PT_areas_more)
+CLASSES = (MOVTO3D_PG_areas, MOVTO3D_OT_areas, MOVTO3D_OT_areas_mark, MOVTO3D_OT_areas_clear,
+           MOVTO3D_OT_areas_attach, MOVTO3D_PT_areas, MOVTO3D_PT_areas_more)
 
 
 def register():
     for c in CLASSES:
         bpy.utils.register_class(c)
-    bpy.types.Scene.track_anything_areas = bpy.props.PointerProperty(type=TRACKANYTHING_PG_areas)
+    bpy.types.Scene.mov_to_3d_areas = bpy.props.PointerProperty(type=MOVTO3D_PG_areas)
 
 
 def unregister():
-    del bpy.types.Scene.track_anything_areas
+    del bpy.types.Scene.mov_to_3d_areas
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)

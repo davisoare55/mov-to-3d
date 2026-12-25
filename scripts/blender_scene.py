@@ -7,11 +7,11 @@ import bpy
 result, video, dest, pack = sys.argv[sys.argv.index("--") + 1:]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 bpy.ops.wm.read_factory_settings(use_empty=True)
-from track_anything.areas_splats_ui import montar_gaussianos
-from track_anything.areas_ui import montar
+from mov_to_3d_engine.areas_splats_ui import montar_gaussianos
+from mov_to_3d_engine.areas_ui import montar
 
 scene = bpy.context.scene
-scene.name = "Track Anything 3D"
+scene.name = "MOV to 3D"
 group, camera = montar(result, video, scene)
 if pack:
     montar_gaussianos(pack, group, list(range(scene.frame_start, scene.frame_end + 1)))

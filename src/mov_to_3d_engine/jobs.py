@@ -76,18 +76,18 @@ class Job:
 
 def engine_root():
     """Repository folder: add-on preference, environment variable or the checkout holding this file."""
-    options = [os.environ.get("TRACK_ANYTHING_ROOT"), Path(__file__).resolve().parents[2]]
+    options = [os.environ.get("MOV_TO_3D_ROOT"), Path(__file__).resolve().parents[2]]
     if __package__:
         import bpy
         addon = bpy.context.preferences.addons.get(__package__)
         options.insert(0, bpy.path.abspath(addon.preferences.root) if addon and addon.preferences else None)
     for option in options:
-        if option and (Path(option) / "src/track_anything/areas.py").is_file():
+        if option and (Path(option) / "src/mov_to_3d_engine/areas.py").is_file():
             return Path(option)
-    raise ValueError("Informe a pasta do Track Anything 3D nas preferências do add-on")
+    raise ValueError("Informe a pasta do MOV to 3D nas preferências do add-on")
 
 
 def worker_python(configured=""):
     """Explicit interpreter, or the engine environment created by scripts/setup.sh."""
     import shutil
-    return shutil.which(configured or os.environ.get("TRACK_ANYTHING_PYTHON") or str(engine_root() / ".venv/bin/python"))
+    return shutil.which(configured or os.environ.get("MOV_TO_3D_PYTHON") or str(engine_root() / ".venv/bin/python"))

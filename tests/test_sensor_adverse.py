@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "track_anything"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mov_to_3d_engine"))
 import areas_sensor as S
 
 
@@ -104,7 +104,7 @@ def test_world_single_decode_interruption_resume_and_block(tmp_path, monkeypatch
     data = dict(n=5,first=0,key="short",frames_idx=np.arange(5),
                 frames_bgr=np.zeros((5,16,16,3),np.uint8))
     monkeypatch.setattr(cv2,"VideoCapture",lambda *a:pytest.fail("segunda decodificação"))
-    monkeypatch.setenv("TRACK_ANYTHING_SAM31_PYTHON",sys.executable)
+    monkeypatch.setenv("MOV_TO_3D_SAM31_PYTHON",sys.executable)
     def abort(*args, **kwargs):
         raise subprocess.TimeoutExpired("worker",kwargs["timeout"])
     monkeypatch.setattr(subprocess,"run",abort)

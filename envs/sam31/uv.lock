@@ -231,7 +231,7 @@ wheels = [
 ]
 
 [[package]]
-name = "track-anything-vision"
+name = "mov-to-3d-vision"
 version = "0.5.0"
 source = { virtual = "." }
 dependencies = [

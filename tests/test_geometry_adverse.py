@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 import numpy as np
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"/"track_anything"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"/"mov_to_3d_engine"))
 from areas_geometry import similarity, optical_residuals
 from areas_solve import object_support, LIVING
 from areas_people import joint_links

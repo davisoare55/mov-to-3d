@@ -24,7 +24,7 @@ Area = Literal["camera", "face", "hands", "body", "depth"]
 
 
 def build(jobs):
-    server = MCPServer("track-anything-3d", title="Track Anything 3D", version=__version__, instructions=INSTRUCTIONS, log_level="WARNING")
+    server = MCPServer("mov-to-3d", title="MOV to 3D", version=__version__, instructions=INSTRUCTIONS, log_level="WARNING")
 
     def tool(annotations):
         """Expected problems become a short message the agent can act on."""
