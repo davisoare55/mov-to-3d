@@ -25,6 +25,16 @@ claude mcp add mov-to-3d -- /path/to/mov-to-3d/.venv/bin/mov-to-3d mcp --allow /
 
 Repeat `--allow` for more folders. Without it, no video can be read. Use `--output FOLDER` to choose where jobs are saved. The default is `~/Library/Application Support/MOVto3D/agent-jobs`.
 
+## Skill
+
+[`skills/mov-to-3d/SKILL.md`](../skills/mov-to-3d/SKILL.md) teaches an agent which steps to follow, what to track and how to report the result. It works with MCP or with the terminal alone. For Claude Code, copy it from the repository to your skills folder:
+
+```bash
+mkdir -p ~/.claude/skills && cp -R skills/mov-to-3d ~/.claude/skills/
+```
+
+For other agents, copy the same folder to where that agent reads skills.
+
 ## Tools
 
 | Tool | What it does | Changes files |

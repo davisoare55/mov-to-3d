@@ -81,6 +81,8 @@ Add this to your MCP client, with your own paths:
 
 Then ask: *"Track the cup in demo.mp4 and make a Blender scene."*
 
+There is also a ready-made [skill](skills/mov-to-3d/SKILL.md) that teaches an agent the steps.
+
 The server opens no network port. The agent reads only videos in the folders you allow, writes only in its own jobs folder and cannot run commands of its choice. See [docs/agents.md](docs/agents.md).
 
 ## How accurate is it
