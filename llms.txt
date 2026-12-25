@@ -6,6 +6,7 @@
 
 - [README](README.md): what it does, installation, accuracy and limits
 - [For AI agents](docs/agents.md): MCP setup, tools and safe use
+- [Agent skill](skills/mov-to-3d/SKILL.md): steps, choices and rules for an agent
 - [Command line](docs/cli.md): every command, with JSON output
 - [Result format](docs/format.md): the mov-to-3d-areas/1 JSON file
 

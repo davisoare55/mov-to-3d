@@ -35,7 +35,7 @@ open "app/MOV to 3D.app"
 
 ## Agentes de IA
 
-O projeto traz um servidor MCP local, sem porta de rede. O agente só lê vídeos das pastas que você liberar. Veja a configuração em [docs/agents.md](docs/agents.md).
+O projeto traz um servidor MCP local, sem porta de rede. O agente só lê vídeos das pastas que você liberar. Há também uma [skill](skills/mov-to-3d/SKILL.md) pronta, que ensina o passo a passo ao agente. Veja a configuração em [docs/agents.md](docs/agents.md).
 
 ## Limites
 
