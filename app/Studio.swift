@@ -5,6 +5,38 @@ import AVFoundation
 import UniformTypeIdentifiers
 import CryptoKit
 
+// Localize display strings only. JSON keys, IDs, model arguments and session values stay stable.
+private func prefersPortuguese(_ languages: [String]) -> Bool {
+    languages.first?.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first == "pt"
+}
+private let portuguese = prefersPortuguese(Locale.preferredLanguages)
+private func ui(_ pt: String, _ en: String) -> String { portuguese ? pt : en }
+
+
+// Keep unknown diagnostics intact, including details provided by newer engines.
+private func diagnostic(_ value: String) -> String {
+    guard !portuguese else { return value }
+    let messages = [
+        "Rosto não localizado": "Face not found",
+        "Mãos não localizadas": "Hands not found",
+        "Corpo não localizado": "Body not found",
+        "Câmera: cenário visível insuficiente": "Camera: insufficient visible background",
+        "Distâncias extras não usadas: a lente muda de zoom": "Extra distances skipped because the lens zoom changes",
+        "Câmera com pouco fundo depois de tirar os alvos": "Little background remains after excluding targets",
+        "Numeração por duração. Vínculos candidatos apenas nos intervalos indicados": "Numbered by duration. Possible matches apply only to the indicated ranges",
+        "Sem profundidade não há como medir o chão. Ligue a profundidade ou marque o plano": "Enable depth or mark a plane to measure the floor",
+        "Nenhum plano horizontal amplo e claro nesta tomada. Marque o chão se ele aparecer": "No clear, wide horizontal plane in this shot. Mark the floor if visible",
+        "Há um plano horizontal, mas ele pode ser mesa, cama ou bancada. Marque o chão para alinhar": "The horizontal plane may be a table, bed or counter. Mark the floor to align",
+        "Horizonte nivelado pela mesa. O piso não aparece o bastante para medir a altura": "Horizon leveled using the table. Not enough floor is visible to measure height",
+        "Grade estimada pelo plano dominante junto aos pés. Confirme a altura do piso.": "Grid estimated from the main plane near the feet. Confirm floor height.",
+        "O piso não aparece. O horizonte está nivelado e a grade fica na superfície mais baixa que a cena mostra": "Floor not visible. Horizon leveled and grid placed on the lowest visible surface"
+    ]
+    if value.hasPrefix("Não apareceu no trecho: ") {
+        return "Not found in range: " + value.dropFirst("Não apareceu no trecho: ".count)
+    }
+    return messages[value] ?? value
+}
+
 /// Pasta do repositório: variável de ambiente, valor gravado pelo build.sh ou as pastas acima do app.
 let root:URL = {
  let engine="src/mov_to_3d_engine/areas.py"
@@ -26,13 +58,13 @@ struct Align:Decodable {let tomada:Int,estado:String,rotacao:M?,origem:[Double]?
  func apply(_ p:V)->V {rotacao.map{mul($0,p-vec(origem ?? []))} ?? p}
 }
 struct Relative:Decodable {let relativa:[Double?]
- func text(_ i:Int)->String?{guard relativa.indices.contains(i),let v=relativa[i] else{return nil};return String(format:"%.2f× da distância inicial à câmera, estimada",v)}
+ func text(_ i:Int)->String?{guard relativa.indices.contains(i),let v=relativa[i] else{return nil};return String(format:ui("%.2f× da distância inicial à câmera, estimada", "%.2f× the initial camera distance (estimated)"),v)}
 }
 struct Wish:Codable,Equatable {
  var id:String?,tipo:String?,quadro:Int?,clique:[Double]?,lado:String?,articulacao:String?,plano:String?,interage_com:Int?
- var name:String{[id ?? tipo ?? "Clique",articulacao.map{joints[$0] ?? $0},lado].compactMap{$0}.joined(separator:", ")}
+ var name:String{[id.map(plainName) ?? tipo ?? ui("Clique", "Click"),articulacao.map{joints[$0] ?? $0},lado.map{portuguese ? $0 : (["esquerda":"left","direita":"right"][$0] ?? $0)}].compactMap{$0}.joined(separator:", ")}
 }
-let joints=["ombro":"ombro","cotovelo":"cotovelo","punho":"punho","quadril":"quadril","joelho":"joelho","tornozelo":"tornozelo","nariz":"nariz","polegar":"polegar","indicador":"indicador","medio":"médio","anelar":"anelar","minimo":"mínimo"]
+let joints=portuguese ? ["ombro":"ombro","cotovelo":"cotovelo","punho":"punho","quadril":"quadril","joelho":"joelho","tornozelo":"tornozelo","nariz":"nariz","polegar":"polegar","indicador":"indicador","medio":"médio","anelar":"anelar","minimo":"mínimo"] : ["ombro":"shoulder","cotovelo":"elbow","punho":"wrist","quadril":"hip","joelho":"knee","tornozelo":"ankle","nariz":"nose","polegar":"thumb","indicador":"index finger","medio":"middle finger","anelar":"ring finger","minimo":"little finger"]
 let bodyJoints=["nariz","ombro","cotovelo","punho","quadril","joelho","tornozelo"],handJoints=["punho","polegar","indicador","medio","anelar","minimo"]
 struct Target:Decodable {
  let movimento_cena:[String]?
@@ -266,9 +298,9 @@ final class Studio:ObservableObject {
     if box.width>6 && box.height>6{r.append((f,box))}
    }
   }
-  guard !r.isEmpty || !p.isEmpty else{status="Não encontrei marcas medidas. Marque o trecho e rastreie novamente.";return}
-  saveEdit("Recuperar marcas");boxes=r;pins=p;tool=1;pause();seek(r.first?.0 ?? p.first?.0 ?? 0)
-  status="Marcas aproximadas. Confira as posições e as opções antes de rastrear novamente."
+  guard !r.isEmpty || !p.isEmpty else{status=ui("Não encontrei marcas medidas. Marque o trecho e rastreie novamente.", "No measured marks found. Mark the range and track again.");return}
+  saveEdit(ui("Recuperar marcas", "Recover marks"));boxes=r;pins=p;tool=1;pause();seek(r.first?.0 ?? p.first?.0 ?? 0)
+  status=ui("Marcas aproximadas. Confira as posições e as opções antes de rastrear novamente.", "Approximate marks. Check their positions and the settings before tracking again.")
  }
  var bodyLike:String?{data?.areas[who].map(\.tipo).flatMap{["corpo","mao"].contains($0) ? $0:nil}}
  var wishReady:Bool{
@@ -279,15 +311,15 @@ final class Studio:ObservableObject {
   guard wishReady else{return}
   let part=bodyLike != nil
   let w=Wish(id:who,lado:part && !side.isEmpty && joint != "nariz" ? side:nil,articulacao:part && !joint.isEmpty ? joint:nil,interage_com:wishes.indices.contains(link) ? link:nil)
-  saveEdit("Adicionar alvo");wishes.append(w);edited=true;link = -1
+  saveEdit(ui("Adicionar alvo", "Add target"));wishes.append(w);edited=true;link = -1
  }
  func dropWish(_ i:Int){
   guard wishes.indices.contains(i) else{return}
-  saveEdit("Remover alvo");wishes.remove(at:i);edited=true;link = -1
+  saveEdit(ui("Remover alvo", "Remove target"));wishes.remove(at:i);edited=true;link = -1
   for j in wishes.indices{if let k=wishes[j].interage_com{wishes[j].interage_com=k==i ? nil:k>i ? k-1:k}}
  }
  func target(_ i:Int)->Target?{edited || data?.alvos?.indices.contains(i) != true ? nil:data?.alvos?[i]}
- func choose(_ id:String){candidates=[];who=id;side="";joint="";selected=[id];status="Alvo escolhido: "+id}
+ func choose(_ id:String){candidates=[];who=id;side="";joint="";selected=[id];status=ui("Alvo escolhido: ", "Selected target: ")+id}
  // Histórico isolado. O editor de texto mantém seu próprio desfazer.
  let undo:UndoManager? = {
   let m=UndoManager();m.groupsByEvent=false;m.levelsOfUndo=24;return m
@@ -321,7 +353,7 @@ final class Studio:ObservableObject {
    s.motion=oldMotion;s.selected=sel;s.floor=oldFloor;s.wishes=requests;s.edited=changed;s.who=person
    s.joint=part;s.side=lateral;s.link=other;s.candidates=choices
    s.boxes=r;s.pins=p;s.mark=m;s.point=q;s.markFrame=i;s.pointFrame=j;s.tool=mode
-   s.seek(oldFrame);s.status=manager.isRedoing ? "Alteração refeita.":"Alteração desfeita."
+   s.seek(oldFrame);s.status=manager.isRedoing ? ui("Alteração refeita.", "Change redone."):ui("Alteração desfeita.", "Change undone.")
    DispatchQueue.main.async{s.undoAvailable=manager.canUndo}
   }
   manager.setActionName(title);undoAvailable=true
@@ -350,7 +382,7 @@ final class Studio:ObservableObject {
  func changeRange(_ t:Double,_ duration:Double){
   guard !busy,t != start || duration != seconds else{return}
   if dragSource==nil{
-   saveEdit("Alterar trecho")
+   saveEdit(ui("Alterar trecho", "Change range"))
    if draggingStart{dragSource=(start,rects,dots)}
   }
   let (origin,r,p)=dragSource ?? (start,rects,dots)
@@ -358,11 +390,11 @@ final class Studio:ObservableObject {
   start=t;seconds=duration;reset()
   boxes=r.map{($0.0+shift,$0.1)}.filter{(0..<frames).contains($0.0)}
   pins=p.map{($0.0+shift,$0.1)}.filter{(0..<frames).contains($0.0)}
-  status="Trecho alterado. Rastreie de novo ou use ⌘Z para recuperar o trecho anterior."
+  status=ui("Trecho alterado. Rastreie de novo ou use ⌘Z para recuperar o trecho anterior.", "Range changed. Track again or press ⌘Z to restore the previous range.")
  }
  func removeMark(_ area:Bool,_ index:Int){
   guard !busy,(area ? rects.count:dots.count)>index,index>=0 else{return}
-  saveEdit("Remover marca")
+  saveEdit(ui("Remover marca", "Remove mark"))
   if area{boxes=rects;mark=nil;boxes.remove(at:index)}
   else{pins=dots;point=nil;pins.remove(at:index)}
  }
@@ -394,10 +426,10 @@ final class Studio:ObservableObject {
  func pick(_ pos:CGPoint,_ size:CGSize){
   pause();candidates=[]
   let close=hitsAt(pos,size)
-  guard let id=close.first else{status="Nenhum alvo aqui. Clique sobre uma marca ou escolha na lista.";return}
-  if close.count>1{candidates=close;status="Mais de um alvo nesse ponto. Escolha qual deles ao lado.";return}
+  guard let id=close.first else{status=ui("Nenhum alvo aqui. Clique sobre uma marca ou escolha na lista.", "No target here. Click a mark or choose from the list.");return}
+  if close.count>1{candidates=close;status=ui("Mais de um alvo nesse ponto. Escolha qual deles ao lado.", "Multiple targets here. Choose one in the sidebar.");return}
   if !selected.contains(id){who=id;side="";joint=""}
-  toggleID(id);status=selected.isEmpty ? "Todos os alvos visíveis":"Seleção visual: "+selected.sorted().joined(separator:", ")
+  toggleID(id);status=selected.isEmpty ? ui("Todos os alvos visíveis", "All targets visible"):ui("Seleção visual: ", "Selection: ")+selected.sorted().joined(separator:", ")
  }
  var job:Process?,observer:Any?,markFrame=0,pointFrame=0
  var restoring=false,saver:Any?
@@ -420,7 +452,7 @@ final class Studio:ObservableObject {
    if data != nil {return}
   }
   if restoring && recall(){return}
-  status="Abra um vídeo para começar."
+  status=ui("Abra um vídeo para começar.", "Open a video to start.")
  }
  func pause(){player.pause();playing=false}
  func seek(_ i:Int){frame=max(0,min(frames-1,i));player.seek(to:CMTime(seconds:start+Double(frame)/fps,preferredTimescale:60000),toleranceBefore:.zero,toleranceAfter:.zero)}
@@ -429,39 +461,39 @@ final class Studio:ObservableObject {
  var width=960.0
  func load(_ url:URL,_ result:URL?=nil){
   let asset=AVURLAsset(url:url)
-  guard let track=asset.tracks(withMediaType:.video).first,asset.duration.seconds.isFinite,asset.duration.seconds>0 else{status="Não consegui abrir o vídeo. Confira se está baixado ou escolha outro MP4 ou MOV.";return}
+  guard let track=asset.tracks(withMediaType:.video).first,asset.duration.seconds.isFinite,asset.duration.seconds>0 else{status=ui("Não consegui abrir o vídeo. Confira se está baixado ou escolha outro MP4 ou MOV.", "Could not open the video. Make sure it is downloaded or choose another MP4 or MOV.");return}
   // Marcas seguem a grade de pixels lida pelo motor, inclusive em vídeos anamórficos.
   var raster=track.naturalSize
   if let format=track.formatDescriptions.first{
    let dims=CMVideoFormatDescriptionGetDimensions(format as! CMVideoFormatDescription)
    if dims.width>0 && dims.height>0{raster=CGSize(width:Int(dims.width),height:Int(dims.height))}
   }
-  if data != nil || !rects.isEmpty || !dots.isEmpty || !wishes.isEmpty{saveEdit("Abrir vídeo")}
+  if data != nil || !rects.isEmpty || !dots.isEmpty || !wishes.isEmpty{saveEdit(ui("Abrir vídeo", "Open video"))}
   let size=raster.applying(track.preferredTransform)
   width=abs(size.width);ratio=abs(size.width/size.height);fps=track.nominalFrameRate>0 ? Double(track.nominalFrameRate):30
   if result==nil{names="";face=false;hands=false;body=false;deep=true;automatic4D=true;light4D=false;aligned=true;actors=true;surfaces=true}
-  file=url;start=0;total=asset.duration.seconds;seconds=min(total,600/fps);player.replaceCurrentItem(with:AVPlayerItem(asset:asset));reset();shots();status="Escolha o trecho e clique em Rastrear."
+  file=url;start=0;total=asset.duration.seconds;seconds=min(total,600/fps);player.replaceCurrentItem(with:AVPlayerItem(asset:asset));reset();shots();status=ui("Escolha o trecho e clique em Rastrear.", "Choose a range and click Track.")
   if let u=result{read(u,initial:true)}
  }
  func read(_ u:URL,initial:Bool=false){
   do{let d=try SceneData.read(u)
-   guard abs(d.tamanho[0]/d.tamanho[1]-ratio)<0.02,Double(d.primeiro_quadro+d.quadros)/d.fps<total+0.15 else{status="Confira o vídeo e o resultado escolhido.";return}
+   guard abs(d.tamanho[0]/d.tamanho[1]-ratio)<0.02,Double(d.primeiro_quadro+d.quadros)/d.fps<total+0.15 else{status=ui("Confira o vídeo e o resultado escolhido.", "Check the video and the selected result.");return}
    if let r=d.studio{
     guard r.valid(d),abs(width-d.tamanho[0])<1,abs(fps-d.fps)<max(0.2,d.fps*0.01),
           (try? SessionRecipe.digest(file))==r.video else{
-      status="Resultado incompatível. Abra o vídeo original e escolha o resultado correspondente.";return
+      status=ui("Resultado incompatível. Abra o vídeo original e escolha o resultado correspondente.", "Incompatible result. Open the original video and select its matching result.");return
     }
    }
-   if !initial{saveEdit("Carregar resultado")};pause();data=d;output=u;base=nil;candidates=[];link = -1
+   if !initial{saveEdit(ui("Carregar resultado", "Load result"))};pause();data=d;output=u;base=nil;candidates=[];link = -1
    motion=d.areas.compactMapValues{$0.fixo?.first{$0.forcado==true}?.estado}
    wishes=(d.alvos ?? []).map{$0.pedido ?? Wish(id:$0.id)};edited=false;floor=d.mundo.alinhamento?.compactMap(\.plano).first ?? "auto"
    if d.areas[who]==nil{who=d.areas.filter{$0.value.tipo != "camera" && $0.value.tipo != "cenario"}.keys.sorted().first ?? "";side="";joint=""}
-   fps=d.fps;start=Double(d.primeiro_quadro)/fps;frames=d.quadros;seconds=Double(frames)/fps;clearMarks();selected=[];tool=0;seek(0);status=d.avisos.joined(separator:" · ")
+   fps=d.fps;start=Double(d.primeiro_quadro)/fps;frames=d.quadros;seconds=Double(frames)/fps;clearMarks();selected=[];tool=0;seek(0);status=d.avisos.map(diagnostic).joined(separator:" · ")
    if let r=d.studio{
     r.apply(self);base=r
     if r.floor=="nao" || r.floor=="auto" || d.areas[r.floor]?.tipo=="superficie"{floor=r.floor}
-   }else{status="Resultado anterior sem configuração salva. Para editar, marque e rastreie o trecho novamente."}
-  }catch{status="Arquivo inválido. Abra um resultado salvo pelo MOV to 3D."}
+   }else{status=ui("Resultado anterior sem configuração salva. Para editar, marque e rastreie o trecho novamente.", "No saved settings for this older result. Mark the range and track again to edit it.")}
+  }catch{status=ui("Arquivo inválido. Abra um resultado salvo pelo MOV to 3D.", "Invalid file. Open a result saved by MOV to 3D.")}
  }
  func choose(_ json:Bool){
   pause();let p=NSOpenPanel();p.allowedContentTypes=json ? [.json]:[.movie,.video];p.allowsMultipleSelection=false
@@ -480,9 +512,9 @@ final class Studio:ObservableObject {
  func warning(_ i:Int)->String{
   if let scene=splats,scene.index.indices.contains(i){
    let entry=scene.index[i]
-   if show4D && entry.1+entry.3==0{return "Sem gaussianos nesta tomada. Mostrando pontos."}
+   if show4D && entry.1+entry.3==0{return ui("Sem gaussianos nesta tomada. Mostrando pontos.", "No Gaussian splats in this shot. Showing points.")}
   }
-  if making4D && splats==nil{return "Gerando os gaussianos desta cena. Eles aparecem aqui quando terminar."}
+  if making4D && splats==nil{return ui("Gerando os gaussianos desta cena. Eles aparecem aqui quando terminar.", "Generating Gaussian splats. They will appear here when ready.")}
   return sceneWarning
  }
  @Published var solo4D=false
@@ -501,11 +533,11 @@ final class Studio:ObservableObject {
     let alt=try SplatScene.url(u,file,light:!light4D)
     let usePreferred=FileManager.default.fileExists(atPath:preferred.path)
     splats=try SplatScene(u,file,d.quadros,source:usePreferred ? preferred:alt)
-    if !usePreferred{sceneWarning=light4D ? "Exibindo 4D completo salvo.":"Exibindo 4D leve salvo."}
+    if !usePreferred{sceneWarning=light4D ? ui("Exibindo 4D completo salvo.", "Showing the saved full 4D scene."):ui("Exibindo 4D leve salvo.", "Showing the saved lightweight 4D scene.")}
    }
    catch{
     let made=[true,false].contains{l in (try? SplatScene.url(u,file,light:l)).map{FileManager.default.fileExists(atPath:$0.path)} ?? false}
-    sceneWarning=d.areas["Cenario"]==nil ? "Sem gaussianos. Rastreie a câmera e as distâncias.":made ? "Os gaussianos salvos não combinam com este resultado. Gere a cena de novo.":"Os gaussianos desta cena ainda não foram gerados."
+    sceneWarning=d.areas["Cenario"]==nil ? ui("Sem gaussianos. Rastreie a câmera e as distâncias.", "No splats. Track the camera and estimate distances."):made ? ui("Os gaussianos salvos não combinam com este resultado. Gere a cena de novo.", "Saved splats do not match this result. Generate the scene again."):ui("Os gaussianos desta cena ainda não foram gerados.", "No Gaussian splats generated for this scene yet.")
    }
   }
   if splats != nil{cloud=false;show4D=true;viewpoint = OrbitPose(yaw: -77 * .pi / 180,pitch:9 * .pi / 180,zoom:1)}
@@ -517,7 +549,7 @@ final class Studio:ObservableObject {
  @Published var light4D=false {didSet{reloadSplats()}}
  func makeSplats(){
   guard !busy,let result=output,base != nil,!marksChanged,let d=data,d.areas["Cenario"] != nil,
-    let dest=try? SplatScene.url(result,file,light:light4D) else{status="Rastreie o trecho com câmera e distância antes de gerar a cena.";return}
+    let dest=try? SplatScene.url(result,file,light:light4D) else{status=ui("Rastreie o trecho com câmera e distância antes de gerar a cena.", "Track the camera and estimate distances before generating the scene.");return}
   pause()
   let task=Process()
   task.executableURL=root.appendingPathComponent(".venv/bin/python")
@@ -527,34 +559,34 @@ final class Studio:ObservableObject {
   task.terminationHandler={ [weak self] t in DispatchQueue.main.async{
    guard let s=self,s.job === t else{return}
    s.jobUndo?.enableUndoRegistration();s.jobUndo=nil;s.job=nil;s.busy=false;s.making4D=false
-   if s.cancelling{s.cancelling=false;s.status="Geração cancelada. As marcas foram mantidas.";return}
+   if s.cancelling{s.cancelling=false;s.status=ui("Geração cancelada. As marcas foram mantidas.", "Generation canceled. Your marks were kept.");return}
    if t.terminationStatus==0,s.output==result{let angle=s.viewpoint;s.reloadSplats();s.viewpoint=angle}
-   s.status=t.terminationStatus==0 && s.splats != nil ? "Cena pronta. Arraste na vista 3D para conferir.":"Não consegui gerar a cena. Use um trecho com mais textura e movimento da câmera."
+   s.status=t.terminationStatus==0 && s.splats != nil ? ui("Cena pronta. Arraste na vista 3D para conferir.", "Scene ready. Drag in the 3D view to inspect it."):ui("Não consegui gerar a cena. Use um trecho com mais textura e movimento da câmera.", "Could not generate the scene. Try a clip with more texture and camera motion.")
    if t.terminationStatus==0,s.splats != nil,s.output==result,
       let bytes=try? Data(contentsOf:dest.appendingPathExtension("audit.json")),
       let note=try? JSONDecoder().decode([String:Int].self,from:bytes),
       let edits=note["ajustes"],let frames=note["comparados"],let alerts=note["divergencias"]{
-      s.status="Polimento concluído · \(edits) ajustes · "+(frames==0 ? "Sem referência 4D móvel.":"4D comparado em \(frames) quadros · \(alerts) divergências")
+      s.status=ui("Polimento concluído · \(edits) ajustes · ", "Refinement complete · \(edits) adjustments · ")+(frames==0 ? ui("Sem referência 4D móvel.", "No moving 4D reference."):ui("4D comparado em \(frames) quadros · \(alerts) divergências", "4D compared across \(frames) frames · \(alerts) differences"))
    }
   }}
   job=task;busy=true;making4D=true;cancelling=false;jobUndo=undo;jobUndo?.disableUndoRegistration()
-  status="Separando cenário e movimento. A primeira leitura pode levar alguns minutos."
-  do{try task.run()}catch{jobUndo?.enableUndoRegistration();jobUndo=nil;job=nil;busy=false;making4D=false;status="Confira a instalação do motor local e tente de novo."}
+  status=ui("Separando cenário e movimento. A primeira leitura pode levar alguns minutos.", "Separating background from motion. The first pass may take a few minutes.")
+  do{try task.run()}catch{jobUndo?.enableUndoRegistration();jobUndo=nil;job=nil;busy=false;making4D=false;status=ui("Confira a instalação do motor local e tente de novo.", "Check the local engine installation and try again.")}
  }
  func cancel(){
   guard let task=job,task.isRunning else{return}
-  cancelling=true;status="Cancelando…";task.terminate()
+  cancelling=true;status=ui("Cancelando…", "Canceling…");task.terminate()
  }
  // refine: repete o mesmo rastreio, aproveitando o cache, só com outros alvos ou outro chão.
  func run(refine:Bool=false){
-  if refine && marksChanged{status="As marcas mudaram. Rastreie de novo ou desfaça a edição antes de aplicar.";return}
+  if refine && marksChanged{status=ui("As marcas mudaram. Rastreie de novo ou desfaça a edição antes de aplicar.", "Marks changed. Track again or undo the edit before applying.");return}
   guard !busy,frames>=3,!refine || base != nil else{return};pause();tool=0;cancelling=false
   let dir=support.appendingPathComponent("Results.noindex")
   let u=dir.appendingPathComponent("Tracking-"+UUID().uuidString+".json")
   let ground=floor,at=frame
-  guard ground=="auto" || ground=="nao" || (ground.hasPrefix("Superficie_") && data?.areas[ground]?.tipo=="superficie") else{status="Escolha um dos planos desta cena para alinhar o chão.";return}
-  guard let digest=try? SessionRecipe.digest(file) else{status="Não consegui ler o vídeo. Tente abrir o arquivo original novamente.";return}
-  if refine && digest != base?.video{status="O vídeo mudou. Abra o original para aplicar este ajuste.";return}
+  guard ground=="auto" || ground=="nao" || (ground.hasPrefix("Superficie_") && data?.areas[ground]?.tipo=="superficie") else{status=ui("Escolha um dos planos desta cena para alinhar o chão.", "Choose a plane in this scene to align the floor.");return}
+  guard let digest=try? SessionRecipe.digest(file) else{status=ui("Não consegui ler o vídeo. Tente abrir o arquivo original novamente.", "Could not read the video. Try opening the original file again.");return}
+  if refine && digest != base?.video{status=ui("O vídeo mudou. Abra o original para aplicar este ajuste.", "The video changed. Open the original to apply this adjustment.");return}
   var recipe=refine ? base! : SessionRecipe(self,digest)
   recipe.floor=refine || ground=="nao" ? ground:"auto"
   let snapshot=recipe
@@ -583,7 +615,7 @@ final class Studio:ObservableObject {
     while let end=s.pendingLog.firstIndex(of:"\n"){
      let line=String(s.pendingLog[..<end]);s.pendingLog.removeSubrange(...end)
      if line.hasPrefix("STUDIO_STAGE="),let i=Int(line.dropFirst(13)),(1...4).contains(i){
-      s.step=i;s.status=["","Lendo o vídeo","Analisando a cena","Calculando movimentos","Salvando o resultado"][i]
+      s.step=i;s.status=["",ui("Lendo o vídeo", "Reading video"),ui("Analisando a cena", "Analyzing scene"),ui("Calculando movimentos", "Calculating motion"),ui("Salvando o resultado", "Saving result")][i]
      }
     }
     if s.pendingLog.count>4096{s.pendingLog=""}
@@ -592,18 +624,18 @@ final class Studio:ObservableObject {
   task.terminationHandler={ [weak self] t in DispatchQueue.main.async{
    guard let s=self,s.job === t else{return}
    s.busy=false;s.job=nil;s.jobUndo?.enableUndoRegistration();s.jobUndo=nil
-   if s.cancelling{s.status="Rastreio cancelado. Suas marcas foram mantidas."}else if t.terminationStatus==0{
+   if s.cancelling{s.status=ui("Rastreio cancelado. Suas marcas foram mantidas.", "Tracking canceled. Your marks were kept.")}else if t.terminationStatus==0{
     do{
      try snapshot.write(u)
-     s.saveEdit("Rastrear")
+     s.saveEdit(ui("Rastrear", "Track"))
      let current=SessionRecipe(s,"")
      s.read(u,initial:true)
      if s.output==u && refine{current.apply(s);s.seek(at)}
      if s.output==u && s.automatic4D && s.splats==nil && s.data?.areas["Cenario"] != nil && s.data?.areas["Camera"] != nil && !s.marksChanged{s.makeSplats()}
-    }catch{s.status="Não consegui salvar as marcas. Confira o espaço livre e tente outra vez."}
-   }else{s.status=s.step==4 ? "Não consegui salvar. Confira o espaço livre e tente de novo.":"Não consegui rastrear. Tente um trecho menor com detalhes visíveis ou abra outro vídeo."}
+    }catch{s.status=ui("Não consegui salvar as marcas. Confira o espaço livre e tente outra vez.", "Could not save the marks. Check available space and try again.")}
+   }else{s.status=s.step==4 ? ui("Não consegui salvar. Confira o espaço livre e tente de novo.", "Could not save. Check available space and try again."):ui("Não consegui rastrear. Tente um trecho menor com detalhes visíveis ou abra outro vídeo.", "Tracking failed. Try a shorter range with visible details or open another video.")}
   }}
-  do{try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]);job=task;busy=true;step=0;pendingLog="";status="Preparando o vídeo…";jobUndo=undo;jobUndo?.disableUndoRegistration();try task.run()}catch{if busy{jobUndo?.enableUndoRegistration();jobUndo=nil};busy=false;job=nil;status="Não consegui iniciar. Confira o acesso à pasta do projeto e ao motor local."}
+  do{try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]);job=task;busy=true;step=0;pendingLog="";status=ui("Preparando o vídeo…", "Preparing video…");jobUndo=undo;jobUndo?.disableUndoRegistration();try task.run()}catch{if busy{jobUndo?.enableUndoRegistration();jobUndo=nil};busy=false;job=nil;status=ui("Não consegui iniciar. Confira o acesso à pasta do projeto e ao motor local.", "Could not start. Check access to the project folder and local engine.")}
  }
 }
 /// O que ler em detalhe para seguir bem cada nome pedido: quem pede "cabeça" não precisa saber que isso usa o rosto e o corpo.
@@ -623,10 +655,10 @@ func namedAreas(_ names:String)->Set<String>{
 func plainName(_ k:String)->String{
  let parts=k.split(separator:"_"),base=parts.first.map(String.init) ?? k
  let known=["Bottle":"Garrafa","Cup":"Copo","Ball":"Bola","Book":"Livro","Laptop":"Notebook","Box":"Caixa","Bag":"Bolsa","Microphone":"Microfone","Car":"Carro","Toy":"Brinquedo","Tool":"Ferramenta","Camera":"Câmera","Cenario":"Cenário","Head":"Cabeça","Hand":"Mão","Can":"Lata","Leg":"Perna","Phone":"Celular","Cell":"Celular","Person":"Pessoa","Mao":"Mão (dedos)","Rosto":"Rosto","Corpo":"Corpo","Ponto":"Ponto","Superficie":"Plano"]
- guard let name=known[base] else{return k.replacingOccurrences(of:"_",with:" ")}
+ guard let name=portuguese ? known[base] : (["Cenario":"Scene","Mao":"Hand (fingers)","Rosto":"Face","Corpo":"Body","Ponto":"Point","Superficie":"Plane"][base] ?? (known[base] == nil ? nil : base)) else{return k.replacingOccurrences(of:"_",with:" ")}
  return parts.count>1 && Int(parts.last!) != nil ? "\(name) \(parts.last!)":name
 }
-let plainState=["medida":"seguindo","detectada":"seguindo","estimada":"estimado","ausente":"fora de cena"]
+let plainState=["medida":ui("seguindo", "tracking"),"detectada":ui("seguindo", "tracking"),"estimada":ui("estimado", "estimated"),"ausente":ui("fora de cena", "out of frame")]
 struct OrbitPose:Codable {
  var yaw = -0.045, pitch=0.025, zoom=1.35
  var panX:Double?,panY:Double?
@@ -794,7 +826,7 @@ struct Stage:View {
    if let state=d.kind(area,f),let q=p.compactMap(screen).first,
       (area.tipo=="superficie" && s.surfaces || s.selected.contains(id) && (area.tipo=="ponto" || s.actors)),
       q.x>=0,q.y>=0,q.x<w,q.y<h{
-    let text=ctx.resolve(Text(["fixo":"Fixo","movel":"Móvel"][state] ?? "Indefinido").font(.caption.bold()).foregroundColor(state=="indefinido" ? .white:color))
+    let text=ctx.resolve(Text(["fixo":ui("Fixo", "Static"),"movel":ui("Móvel", "Moving")][state] ?? ui("Indefinido", "Unknown")).font(.caption.bold()).foregroundColor(state=="indefinido" ? .white:color))
     let sz=text.measure(in:size),x=min(w-sz.width-8,max(4,q.x)),y=max(4,q.y-sz.height-10)
     ctx.fill(Path(roundedRect:CGRect(x:x-3,y:y-2,width:sz.width+6,height:sz.height+4),cornerRadius:4),with:.color(.black.opacity(0.83)))
     ctx.draw(text,at:CGPoint(x:x,y:y),anchor:.topLeading)
@@ -883,13 +915,13 @@ struct Stage:View {
     if s.tool==3{s.pick(v.startLocation,g.size);return}
     if s.tool==1{
      let rect=CGRect(origin:v.startLocation,size:v.translation).standardized.intersection(CGRect(origin:.zero,size:g.size))
-     if rect.width>6 && rect.height>6{s.saveEdit("Marcar área");if let old=s.mark{s.boxes.append((s.markFrame,old))};s.mark=rect.applying(.init(scaleX:k,y:k));s.markFrame=s.frame}
-    }else if s.tool==2{s.saveEdit("Marcar ponto");if let old=s.point{s.pins.append((s.pointFrame,old))};s.point=CGPoint(x:v.startLocation.x*k,y:v.startLocation.y*k);s.pointFrame=s.frame}
+     if rect.width>6 && rect.height>6{s.saveEdit(ui("Marcar área", "Mark area"));if let old=s.mark{s.boxes.append((s.markFrame,old))};s.mark=rect.applying(.init(scaleX:k,y:k));s.markFrame=s.frame}
+    }else if s.tool==2{s.saveEdit(ui("Marcar ponto", "Mark point"));if let old=s.point{s.pins.append((s.pointFrame,old))};s.point=CGPoint(x:v.startLocation.x*k,y:v.startLocation.y*k);s.pointFrame=s.frame}
    }).simultaneousGesture(MagnificationGesture().onChanged{v in if orbit{s.viewpoint.zoom=OrbitInput.scale(s.viewpoint.zoom,v/pinch);pinch=v}}.onEnded{_ in pinch=1})
   }.overlay{if orbit{GaussianInput(studio:s).padding(.bottom,42)}}.overlay(alignment:.topLeading){
    if orbit,let d=s.data{
     let g=d.ground(s.frame)
-    Text(g==nil ? "Chão não analisado":g!.estado=="indefinido" ? "Chão indefinido":(g!.estado=="automatico" ? "Chão automático":"Chão escolhido")+(s.aligned ? "":", sem alinhar")).font(.caption).foregroundColor(g?.rotacao==nil ? .orange:mint).padding(8).help(g?.aviso ?? "")
+    Text(g==nil ? ui("Chão não analisado", "Floor not analyzed"):g!.estado=="indefinido" ? ui("Chão indefinido", "Floor unknown"):(g!.estado=="automatico" ? ui("Chão automático", "Automatic floor"):ui("Chão escolhido", "Selected floor"))+(s.aligned ? "":ui(", sem alinhar", ", unaligned"))).font(.caption).foregroundColor(g?.rotacao==nil ? .orange:mint).padding(8).help(diagnostic(g?.aviso ?? ""))
    }
   }.overlay(alignment:.topTrailing){
    if orbit,s.splats != nil{
@@ -899,12 +931,12 @@ struct Stage:View {
   }.overlay(alignment:.bottomTrailing){
    if orbit{HStack(spacing:5){
     if s.splats != nil{
-     Button(s.focus4D ? "Cena":"Alvo"){s.focus4D.toggle()}.disabled(s.data?.areas[s.selected.sorted().first ?? s.who]?.caixas?.isEmpty != false).help("Gire em torno da área selecionada quando houver profundidade disponível.")
-     Button("Frente"){s.viewpoint = .front}
-     Button("Oblíqua"){s.viewpoint = .overview}
-     Button("Lateral"){s.viewpoint = .side}
+     Button(s.focus4D ? ui("Cena", "Scene"):ui("Alvo", "Target")){s.focus4D.toggle()}.disabled(s.data?.areas[s.selected.sorted().first ?? s.who]?.caixas?.isEmpty != false).help(ui("Gire em torno da área selecionada quando houver profundidade disponível.", "Orbit the selected area when depth is available."))
+     Button(ui("Frente", "Front")){s.viewpoint = .front}
+     Button(ui("Oblíqua", "Oblique")){s.viewpoint = .overview}
+     Button(ui("Lateral", "Side")){s.viewpoint = .side}
     }
-    Button("Centralizar"){s.viewpoint=OrbitPose()}.help("Arraste para girar. Shift ou botão direito + arraste para mover. Role ou faça pinça para aproximar.")
+    Button(ui("Centralizar", "Recenter")){s.viewpoint=OrbitPose()}.help(ui("Arraste para girar. Shift ou botão direito + arraste para mover. Role ou faça pinça para aproximar.", "Drag to orbit. Shift-drag or right-drag to pan. Scroll or pinch to zoom."))
     Button("−"){s.viewpoint.zoom=OrbitInput.scale(near,1/1.25)}
     Button("+"){s.viewpoint.zoom=OrbitInput.scale(near,1.25)}
    }.padding(8)}
@@ -929,12 +961,12 @@ struct TrimBar:View{
   let now=draft ?? (a:s.first,b:min(s.length,s.first+s.frames)),count=now.b-now.a
   VStack(spacing:6){
    HStack(spacing:10){
-    Text("Trecho a rastrear").font(.headline)
-    Text("\(clock(now.a)) até \(clock(now.b))").monospacedDigit().foregroundColor(mint)
-    Text(String(format:"%.1f s  ·  %d quadros",Double(count)/s.fps,count)).monospacedDigit().foregroundColor(.secondary)
+    Text(ui("Trecho a rastrear", "Tracking range")).font(.headline)
+    Text(ui("\(clock(now.a)) até \(clock(now.b))", "\(clock(now.a)) to \(clock(now.b))")).monospacedDigit().foregroundColor(mint)
+    Text(String(format:ui("%.1f s  ·  %d quadros", "%.1f s  ·  %d frames"),Double(count)/s.fps,count)).monospacedDigit().foregroundColor(.secondary)
     Spacer()
-    Button("Começar aqui"){s.setRange(s.first+s.frame,s.first+s.frames)}.disabled(s.frame==0 || s.frames-s.frame<3).help("O trecho passa a começar no quadro que está na tela.")
-    Button("Terminar aqui"){s.setRange(s.first,s.first+s.frame+1,showEnd:true)}.disabled(s.frame<2 || s.frame>=s.frames-1).help("O trecho passa a terminar no quadro que está na tela.")
+    Button(ui("Começar aqui", "Start here")){s.setRange(s.first+s.frame,s.first+s.frames)}.disabled(s.frame==0 || s.frames-s.frame<3).help(ui("O trecho passa a começar no quadro que está na tela.", "Start the range at the current frame."))
+    Button(ui("Terminar aqui", "End here")){s.setRange(s.first,s.first+s.frame+1,showEnd:true)}.disabled(s.frame<2 || s.frame>=s.frames-1).help(ui("O trecho passa a terminar no quadro que está na tela.", "End the range at the current frame."))
    }.lineLimit(1)
    GeometryReader{g in
     let edge=9.0,w=max(1,g.size.width-2*edge),h=g.size.height
@@ -969,11 +1001,11 @@ struct TrimBar:View{
      let f=Int((v.location.x-edge)/w*Double(s.length))
      if let n{
       if n.a==s.first && n.b-n.a==s.frames{s.seek(s.frame)}else{s.setRange(n.a,n.b,showEnd:held==2)}
-     }else if held==4{s.status="Essa parte está fora do trecho. Arraste as pontas verdes para incluí-la."}
+     }else if held==4{s.status=ui("Essa parte está fora do trecho. Arraste as pontas verdes para incluí-la.", "Outside the selected range. Drag the green handles to include it.")}
      else{s.seek(f-s.first)}
     })
    }.frame(height:46)
-   .accessibilityElement().accessibilityLabel("Régua do trecho").accessibilityValue("\(clock(now.a)) até \(clock(now.b))")
+   .accessibilityElement().accessibilityLabel(ui("Régua do trecho", "Range timeline")).accessibilityValue(ui("\(clock(now.a)) até \(clock(now.b))", "\(clock(now.a)) to \(clock(now.b))"))
   }.disabled(s.busy).opacity(s.busy ? 0.5:1)
  }
 }
@@ -988,24 +1020,24 @@ struct Panel:View {
     Divider().frame(height:18)
     Text(s.file.lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
     Spacer()
-    Button("Abrir vídeo…"){s.choose(false)}.keyboardShortcut("o")
-    Button("Abrir resultado…"){s.choose(true)}.help("Abra primeiro o vídeo correspondente e depois o resultado salvo.")
+    Button(ui("Abrir vídeo…", "Open video…")){s.choose(false)}.keyboardShortcut("o")
+    Button(ui("Abrir resultado…", "Open result…")){s.choose(true)}.help(ui("Abra primeiro o vídeo correspondente e depois o resultado salvo.", "Open the matching video first, then the saved result."))
    }.padding(16).disabled(s.busy)
-   HStack{Text("1  Escolha o trecho     ›     2  Rastreie     ›     3  Confira e exporte").font(.callout);Spacer()}.padding(.horizontal,16).padding(.bottom,10).foregroundColor(mint)
+   HStack{Text(ui("1  Escolha o trecho     ›     2  Rastreie     ›     3  Confira e exporte", "1  Choose range     ›     2  Track     ›     3  Review and export")).font(.callout);Spacer()}.padding(.horizontal,16).padding(.bottom,10).foregroundColor(mint)
    Divider()
    HStack(spacing:0){
     VStack(spacing:14){
      HStack{
-      Picker("",selection:$mode){Text("Lado a lado").tag(0);Text("Câmera").tag(1);Text("Cena 3D").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:285).onChange(of:s.tool){v in if v>0 && mode==2{mode=0}}
+      Picker("",selection:$mode){Text(ui("Lado a lado", "Side by side")).tag(0);Text(ui("Câmera", "Camera")).tag(1);Text(ui("Cena 3D", "3D scene")).tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:285).onChange(of:s.tool){v in if v>0 && mode==2{mode=0}}
       Spacer()
       if let d=s.data{
-       Text(s.splats != nil && s.show4D ? "Reconstrução estimada":"\(d.areas["Cenario"]?.pontos?.count ?? 0) pontos   ·   escala estimada").foregroundColor(.secondary)
+       Text(s.splats != nil && s.show4D ? ui("Reconstrução estimada", "Estimated reconstruction"):ui("\(d.areas["Cenario"]?.pontos?.count ?? 0) pontos   ·   escala estimada", "\(d.areas["Cenario"]?.pontos?.count ?? 0) points   ·   estimated scale")).foregroundColor(.secondary)
       }
      }
      Spacer(minLength:0)
      HStack(spacing:10){
-      if mode != 2{VStack{Text("Câmera  ·  vídeo original").font(.headline);Stage(s:s,orbit:false)}.frame(maxWidth:.infinity)}
-      if mode != 1{VStack{Text(s.show4D && s.splats != nil ? "Gaussian 4D  ·  arraste para girar":"Cena 3D  ·  arraste para girar").font(.headline);Stage(s:s,orbit:true)}.frame(maxWidth:.infinity)}
+      if mode != 2{VStack{Text(ui("Câmera  ·  vídeo original", "Camera  ·  original video")).font(.headline);Stage(s:s,orbit:false)}.frame(maxWidth:.infinity)}
+      if mode != 1{VStack{Text(s.show4D && s.splats != nil ? ui("Gaussian 4D  ·  arraste para girar", "4D Gaussian splats  ·  drag to orbit"):ui("Cena 3D  ·  arraste para girar", "3D scene  ·  drag to orbit")).font(.headline);Stage(s:s,orbit:true)}.frame(maxWidth:.infinity)}
      }
      Spacer(minLength:0)
      HStack{
@@ -1016,15 +1048,15 @@ struct Panel:View {
       Text("\(s.frame+1) / \(s.frames)").monospacedDigit()
      }
      TrimBar(s:s)
-     HStack{Text("Ver").foregroundColor(.secondary)
-      Spacer();if s.solo4D && s.show4D && s.warning(s.frame).isEmpty{Button("Mostrar guias"){s.solo4D=false}}else{Toggle("Pontos",isOn:$s.cloud);Toggle("Planos",isOn:$s.surfaces);Toggle("Objetos",isOn:$s.actors);if s.mesh != nil{Toggle("Malha",isOn:$s.showMesh)}};Toggle("Alinhar ao chão",isOn:$s.aligned).disabled(s.data?.ground(s.frame)?.rotacao==nil)
+     HStack{Text(ui("Ver", "View")).foregroundColor(.secondary)
+      Spacer();if s.solo4D && s.show4D && s.warning(s.frame).isEmpty{Button(ui("Mostrar guias", "Show guides")){s.solo4D=false}}else{Toggle(ui("Pontos", "Points"),isOn:$s.cloud);Toggle(ui("Planos", "Planes"),isOn:$s.surfaces);Toggle(ui("Objetos", "Objects"),isOn:$s.actors);if s.mesh != nil{Toggle(ui("Malha", "Mesh"),isOn:$s.showMesh)}};Toggle(ui("Alinhar ao chão", "Align to floor"),isOn:$s.aligned).disabled(s.data?.ground(s.frame)?.rotacao==nil)
      }.toggleStyle(.checkbox)
     }.padding(18).frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(white:0.075))
     Divider()
     sidebar.frame(width:275)
    }
    Divider()
-   HStack{if s.busy{if s.making4D{ProgressView().controlSize(.small)}else{ProgressView(value:Double(max(0,s.step-1)),total:4).frame(width:85);Text(s.step==0 ? "Preparando":"Etapa \(s.step) de 4")};Button("Cancelar"){s.cancel()}.disabled(s.cancelling)};Text(s.status.isEmpty ? "Resultado carregado":s.status).lineLimit(2).help(s.status);Spacer();Text(String(format:"Vídeo · %.2f fps",s.fps)).monospacedDigit()}.padding(12)
+   HStack{if s.busy{if s.making4D{ProgressView().controlSize(.small)}else{ProgressView(value:Double(max(0,s.step-1)),total:4).frame(width:85);Text(s.step==0 ? ui("Preparando", "Preparing"):ui("Etapa \(s.step) de 4", "Step \(s.step) of 4"))};Button(ui("Cancelar", "Cancel")){s.cancel()}.disabled(s.cancelling)};Text(s.status.isEmpty ? ui("Resultado carregado", "Result loaded"):s.status).lineLimit(2).help(s.status);Spacer();Text(String(format:ui("Vídeo · %.2f fps", "Video · %.2f fps"),s.fps)).monospacedDigit()}.padding(12)
   }.disabled(s.exporting).frame(minWidth:930,minHeight:640).preferredColorScheme(.dark).tint(mint)
  }
  @State var marking=false
@@ -1034,91 +1066,91 @@ struct Panel:View {
   ScrollView{
    VStack(alignment:.leading,spacing:13){
     Group{
-     Text("Trecho").font(.headline)
-     Text("Arraste as pontas verdes na régua embaixo do vídeo.").font(.caption).foregroundColor(.secondary)
-     Button(s.total*s.fps < 600.5 ? "Vídeo inteiro" : "Primeiros 600 quadros"){s.changeRange(0,min(s.total,600/s.fps))}
-     Menu(String(format:"Duração · %.2f s",Double(s.frames)/s.fps)){
-      Button("Até o fim ou 600 quadros"){s.changeRange(s.start,min(s.total-s.start,600/s.fps))}
+     Text(ui("Trecho", "Range")).font(.headline)
+     Text(ui("Arraste as pontas verdes na régua embaixo do vídeo.", "Drag the green handles on the timeline below the video.")).font(.caption).foregroundColor(.secondary)
+     Button(s.total*s.fps < 600.5 ? ui("Vídeo inteiro", "Entire video") : ui("Primeiros 600 quadros", "First 600 frames")){s.changeRange(0,min(s.total,600/s.fps))}
+     Menu(String(format:ui("Duração · %.2f s", "Duration · %.2f s"),Double(s.frames)/s.fps)){
+      Button(ui("Até o fim ou 600 quadros", "To the end or 600 frames")){s.changeRange(s.start,min(s.total-s.start,600/s.fps))}
       ForEach([1.0,2,3,4,5,10,15],id:\.self){length in
        if length<=s.total-s.start && length*s.fps<=600{Button("\(Int(length)) s"){s.changeRange(s.start,length)}}
       }
      }
-     if s.total*s.fps>600.5{Text("Até 600 quadros por trecho. Arraste o meio da régua para escolher outra parte.").font(.caption)}
+     if s.total*s.fps>600.5{Text(ui("Até 600 quadros por trecho. Arraste o meio da régua para escolher outra parte.", "Up to 600 frames per range. Drag the middle of the range to move it.")).font(.caption)}
      Divider()
     }
     Group{
-     Button{ mode=0;s.actors=true;s.surfaces=true;s.aligned=true;s.run() }label:{Text("Rastrear").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).controlSize(.large).disabled(s.frames<3)
-     Text(String(format:"%.1f s de vídeo  ·  %d quadros",Double(s.frames)/s.fps,s.frames)).font(.caption).foregroundColor(.secondary)
-     if let u=s.output{Button("Localizar resultado no Finder"){NSWorkspace.shared.activateFileViewerSelecting([u])}.help("Mostra o arquivo que você pode abrir depois com este vídeo.")}
+     Button{ mode=0;s.actors=true;s.surfaces=true;s.aligned=true;s.run() }label:{Text(ui("Rastrear", "Track")).frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).controlSize(.large).disabled(s.frames<3)
+     Text(String(format:ui("%.1f s de vídeo  ·  %d quadros", "%.1f s of video  ·  %d frames"),Double(s.frames)/s.fps,s.frames)).font(.caption).foregroundColor(.secondary)
+     if let u=s.output{Button(ui("Localizar resultado no Finder", "Show result in Finder")){NSWorkspace.shared.activateFileViewerSelecting([u])}.help(ui("Mostra o arquivo que você pode abrir depois com este vídeo.", "Show the file you can reopen later with this video."))}
      Divider()
      if s.data != nil{
-     Button("Exportar cena para Blender…"){s.exportScene()}.disabled(s.output == nil || s.marksChanged || s.edited)
-     Text("Leva a cena completa: câmera, alvos, pontos, corpo e gaussiano.").font(.caption).foregroundColor(.secondary)
-     DisclosureGroup("Personalizar alvos"){VStack(alignment:.leading,spacing:8){
-     Text("Alvos opcionais").font(.headline)
-     TextField("Automático • detectar na cena",text:$s.names).textFieldStyle(.roundedBorder)
-     HStack(spacing:6){ForEach(["Cabeça","Mão","Celular","Pessoa"],id:\.self){n in
+     Button(ui("Exportar cena para Blender…", "Export scene to Blender…")){s.exportScene()}.disabled(s.output == nil || s.marksChanged || s.edited)
+     Text(ui("Leva a cena completa: câmera, alvos, pontos, corpo e gaussiano.", "Includes camera, targets, points, body and Gaussian splats.")).font(.caption).foregroundColor(.secondary)
+     DisclosureGroup(ui("Personalizar alvos", "Customize targets")){VStack(alignment:.leading,spacing:8){
+     Text(ui("Alvos opcionais", "Optional targets")).font(.headline)
+     TextField(ui("Automático • detectar na cena", "Auto • detect in scene"),text:$s.names).textFieldStyle(.roundedBorder)
+     HStack(spacing:6){ForEach(portuguese ? ["Cabeça","Mão","Celular","Pessoa"] : ["Head","Hand","Cell phone","Person"],id:\.self){n in
       let on=s.asks(n)
-      Button(n){s.ask(n)}.controlSize(.small).foregroundColor(on ? mint:.primary).accessibilityValue(on ? "ligado":"desligado")
+      Button(n){s.ask(n)}.controlSize(.small).foregroundColor(on ? mint:.primary).accessibilityValue(on ? ui("ligado", "on"):ui("desligado", "off"))
      }}
-     Text("Deixe em branco para separar os alvos reconhecidos.").font(.caption).foregroundColor(.secondary)
+     Text(ui("Deixe em branco para separar os alvos reconhecidos.", "Leave blank to separate detected targets automatically.")).font(.caption).foregroundColor(.secondary)
      }.padding(.top,8)}
-     DisclosureGroup("Marcar no vídeo",isExpanded:$marking){VStack(alignment:.leading,spacing:10){
-      Picker("",selection:$s.tool){Text("Ver").tag(0);Text("Área").tag(1);Text("Ponto").tag(2);Text("Alvo").tag(3)}.labelsHidden().pickerStyle(.segmented).onChange(of:s.tool){_ in if s.tool>0{s.pause();s.orbit=false}}
-      Text(s.tool==3 ? "Passe o cursor sobre o vídeo e clique no alvo destacado.":s.tool==1 ? "Arraste um retângulo sobre a superfície.":s.tool==2 ? "Clique no ponto desejado.":s.data==nil ? "Opcional. Marque um ponto ou uma área que o nome não descreve.":"Use Alvo para selecionar o que foi rastreado.").foregroundColor(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
+     DisclosureGroup(ui("Marcar no vídeo", "Mark on video"),isExpanded:$marking){VStack(alignment:.leading,spacing:10){
+      Picker("",selection:$s.tool){Text(ui("Ver", "View")).tag(0);Text(ui("Área", "Area")).tag(1);Text(ui("Ponto", "Point")).tag(2);Text(ui("Alvo", "Target")).tag(3)}.labelsHidden().pickerStyle(.segmented).onChange(of:s.tool){_ in if s.tool>0{s.pause();s.orbit=false}}
+      Text(s.tool==3 ? ui("Passe o cursor sobre o vídeo e clique no alvo destacado.", "Hover over the video and click the highlighted target."):s.tool==1 ? ui("Arraste um retângulo sobre a superfície.", "Drag a rectangle over the surface."):s.tool==2 ? ui("Clique no ponto desejado.", "Click the desired point."):s.data==nil ? ui("Opcional. Marque um ponto ou uma área que o nome não descreve.", "Optional. Mark a point or area that is hard to describe by name."):ui("Use Alvo para selecionar o que foi rastreado.", "Use Target to select a tracked item.")).foregroundColor(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
       if s.data != nil && s.base==nil && s.rects.isEmpty && s.dots.isEmpty{
-       Button("Recuperar marcas aproximadas"){s.recoverLegacy()}.help("Usa o primeiro contorno medido em cada área. Confira as posições antes de rastrear.")
+       Button(ui("Recuperar marcas aproximadas", "Recover approximate marks")){s.recoverLegacy()}.help(ui("Usa o primeiro contorno medido em cada área. Confira as posições antes de rastrear.", "Uses the first measured outline for each area. Check positions before tracking."))
       }
       markControls
      }.padding(.top,8)}
-     DisclosureGroup("Ajustes avançados",isExpanded:$advanced){VStack(alignment:.leading,spacing:10){
-      Picker("Qualidade",selection:$s.quality){Text("Leve").tag("leve");Text("Média").tag("padrao");Text("Máxima").tag("maxima")}
-      Stepper("Pessoas   \(s.people)",value:$s.people,in:1...6)
-      HStack{Toggle("Rosto",isOn:$s.face);Toggle("Mãos",isOn:$s.hands);Toggle("Corpo",isOn:$s.body)}
-      Toggle("Estimar distâncias em 3D",isOn:$s.deep).help("Calcula o que está perto ou longe da câmera. As distâncias não são em metros.")
-      if s.deep{Toggle("Refinar distâncias",isOn:$s.fineDepth).help("Mede mais quadros para aparições curtas. Leva mais tempo.")}
-      Toggle("Buscar apoios fixos",isOn:$s.autoCycle).help("Experimental. Procura planos e grupos no cenário e testa a correção em pontos separados. Inclui profundidade.")
-      if s.deep || s.autoCycle{Toggle("4D automático",isOn:$s.automatic4D); Toggle("4D leve",isOn:$s.light4D).disabled(s.busy).help("Menos pontos, sem malha corporal. Desmarque para gerar o 4D completo.")}
+     DisclosureGroup(ui("Ajustes avançados", "Advanced settings"),isExpanded:$advanced){VStack(alignment:.leading,spacing:10){
+      Picker(ui("Qualidade", "Quality"),selection:$s.quality){Text(ui("Leve", "Light")).tag("leve");Text(ui("Média", "Medium")).tag("padrao");Text(ui("Máxima", "Maximum")).tag("maxima")}
+      Stepper(ui("Pessoas   \(s.people)", "People   \(s.people)"),value:$s.people,in:1...6)
+      HStack{Toggle(ui("Rosto", "Face"),isOn:$s.face);Toggle(ui("Mãos", "Hands"),isOn:$s.hands);Toggle(ui("Corpo", "Body"),isOn:$s.body)}
+      Toggle(ui("Estimar distâncias em 3D", "Estimate 3D distances"),isOn:$s.deep).help(ui("Calcula o que está perto ou longe da câmera. As distâncias não são em metros.", "Estimates how close or far objects are from the camera. Distances are not in meters."))
+      if s.deep{Toggle(ui("Refinar distâncias", "Refine distances"),isOn:$s.fineDepth).help(ui("Mede mais quadros para aparições curtas. Leva mais tempo.", "Samples more frames for brief appearances. Takes longer."))}
+      Toggle(ui("Buscar apoios fixos", "Find static anchors"),isOn:$s.autoCycle).help(ui("Experimental. Procura planos e grupos no cenário e testa a correção em pontos separados. Inclui profundidade.", "Experimental. Finds planes and groups in the scene and tests the correction on separate points. Includes depth."))
+      if s.deep || s.autoCycle{Toggle(ui("4D automático", "Automatic 4D"),isOn:$s.automatic4D); Toggle(ui("4D leve", "Light 4D"),isOn:$s.light4D).disabled(s.busy).help(ui("Menos pontos, sem malha corporal. Desmarque para gerar o 4D completo.", "Fewer points and no body mesh. Turn off for full 4D."))}
      }.padding(.top,8)}
     }
     }
     if !s.candidates.isEmpty{
-     Text("Qual deles?").font(.headline)
-     ForEach(s.candidates,id:\.self){c in Button(c){s.choose(c)}}
+     Text(ui("Qual deles?", "Which target?")).font(.headline)
+     ForEach(s.candidates,id:\.self){c in Button(plainName(c)){s.choose(c)}}
     }
     if let d=s.data{
-     if !s.warning(s.frame).isEmpty{Text(s.warning(s.frame)+(s.base==nil && s.splats==nil ? " Rastreie o trecho para gerar a cena.":"")).foregroundColor(.orange).font(.callout)}
+     if !s.warning(s.frame).isEmpty{Text(s.warning(s.frame)+(s.base==nil && s.splats==nil ? ui(" Rastreie o trecho para gerar a cena.", " Track the range to generate the scene."):"")).foregroundColor(.orange).font(.callout)}
      if let scene=s.splats{
-      Toggle("Gaussian 4D",isOn:$s.show4D).onChange(of:s.show4D){enabled in if !enabled{s.solo4D=false;s.cloud=true}}
+      Toggle(ui("Gaussian 4D", "4D Gaussian splats"),isOn:$s.show4D).onChange(of:s.show4D){enabled in if !enabled{s.solo4D=false;s.cloud=true}}
       if s.show4D{
-       Toggle("Só gaussianos",isOn:$s.solo4D).help("Oculta as guias nas duas vistas sem remover as marcas. Desmarque para voltar.")
-       Toggle("Sobrepor ao vídeo",isOn:$s.compare4D)
+       Toggle(ui("Só gaussianos", "Splats only"),isOn:$s.solo4D).help(ui("Oculta as guias nas duas vistas sem remover as marcas. Desmarque para voltar.", "Hide guides in both views without removing marks. Turn off to restore."))
+       Toggle(ui("Sobrepor ao vídeo", "Overlay on video"),isOn:$s.compare4D)
        let at=min(max(0,s.frame),scene.index.count-1),entry=scene.index[at]
-       if scene.invented[at]>0{Toggle("Completar o que a câmera não viu",isOn:$s.whole4D).help("Continua o cenário atrás de quem se move e um pouco além do quadro. Essa parte é inventada, não medida.")}
-       if s.sceneWarning.contains("salvo."){Button(s.light4D ? "Gerar versão leve":"Gerar versão completa"){s.makeSplats()}.disabled(s.busy || s.marksChanged || s.base==nil)}
-       Text(entry.1+entry.3==0 ? "Sem dados nesta tomada":"\(entry.1-scene.invented[at]) fixos · \(entry.3) móveis neste quadro"+(scene.invented[at]>0 && s.whole4D ? " · \(scene.invented[at]) inventados":"")).font(.caption)
+       if scene.invented[at]>0{Toggle(ui("Completar o que a câmera não viu", "Fill unseen areas"),isOn:$s.whole4D).help(ui("Continua o cenário atrás de quem se move e um pouco além do quadro. Essa parte é inventada, não medida.", "Extends the scene behind moving subjects and beyond the frame. These areas are synthesized, not measured."))}
+       if !s.sceneWarning.isEmpty{Button(s.light4D ? ui("Gerar versão leve", "Generate light version"):ui("Gerar versão completa", "Generate full version")){s.makeSplats()}.disabled(s.busy || s.marksChanged || s.base==nil)}
+       Text(entry.1+entry.3==0 ? ui("Sem dados nesta tomada", "No data for this shot"):ui("\(entry.1-scene.invented[at]) fixos · \(entry.3) móveis neste quadro", "\(entry.1-scene.invented[at]) static · \(entry.3) moving in this frame")+(scene.invented[at]>0 && s.whole4D ? ui(" · \(scene.invented[at]) inventados", " · \(scene.invented[at]) synthesized"):"")).font(.caption)
       }
      }else if d.areas["Cenario"] != nil && s.base != nil{
-      Button("Gerar cena Gaussian 4D"){s.makeSplats()}.disabled(s.marksChanged).help("Reconstrói o que aparece no vídeo. A profundidade é estimada. O que a câmera não viu é completado por aproximação.")
+      Button(ui("Gerar cena Gaussian 4D", "Generate 4D Gaussian scene")){s.makeSplats()}.disabled(s.marksChanged).help(ui("Reconstrói o que aparece no vídeo. A profundidade é estimada. O que a câmera não viu é completado por aproximação.", "Reconstructs the visible scene with estimated depth. Unseen areas are approximated."))
      }
     }
     if let d=s.data{
-     Divider();Text("Encontrado").font(.headline)
-     if !s.selected.isEmpty{Button("Mostrar todos"){s.selected=[];s.status="Todos os alvos visíveis"}}
+     Divider();Text(ui("Encontrado", "Detected")).font(.headline)
+     if !s.selected.isEmpty{Button(ui("Mostrar todos", "Show all")){s.selected=[];s.status=ui("Todos os alvos visíveis", "All targets visible")}}
      ForEach(d.areas.keys.filter{$0 != "Cenario"}.sorted{plainName($0)<plainName($1)},id:\.self){k in
       if let a=d.areas[k]{
       let j=s.frame-(a.inicio ?? 0)
-      HStack{if a.tipo=="camera" || a.tipo=="cenario"{Text(plainName(k))}else{Button{ s.toggleID(k);s.status="" }label:{Label(plainName(k),systemImage:s.selected.contains(k) ? "checkmark.circle.fill":"circle")}.buttonStyle(.plain)};Spacer();if tuning,let t=d.kind(a,s.frame){Text(["fixo":"Fixo","movel":"Móvel"][t] ?? "Indefinido").foregroundColor(t=="fixo" ? .orange:t=="movel" ? .purple:.secondary)};if let e=a.estado,e.indices.contains(j){Text(plainState[e[j]] ?? e[j]).foregroundColor(e[j]=="estimada" ? .orange:.secondary)}}
+      HStack{if a.tipo=="camera" || a.tipo=="cenario"{Text(plainName(k))}else{Button{ s.toggleID(k);s.status="" }label:{Label(plainName(k),systemImage:s.selected.contains(k) ? "checkmark.circle.fill":"circle")}.buttonStyle(.plain)};Spacer();if tuning,let t=d.kind(a,s.frame){Text(["fixo":ui("Fixo","Static"),"movel":ui("Móvel","Moving")][t] ?? ui("Indefinido","Unknown")).foregroundColor(t=="fixo" ? .orange:t=="movel" ? .purple:.secondary)};if let e=a.estado,e.indices.contains(j){Text(plainState[e[j]] ?? e[j]).foregroundColor(e[j]=="estimada" ? .orange:.secondary)}}
       if tuning,a.fixo != nil{
-       Picker("Movimento",selection:Binding(get:{s.motion[k] ?? "auto"},set:{s.motion[k]=$0})){
-        Text("Automático").tag("auto");Text("Fixo").tag("fixo");Text("Móvel").tag("movel")
+       Picker(ui("Movimento", "Motion"),selection:Binding(get:{s.motion[k] ?? "auto"},set:{s.motion[k]=$0})){
+        Text(ui("Automático", "Automatic")).tag("auto");Text(ui("Fixo", "Static")).tag("fixo");Text(ui("Móvel", "Moving")).tag("movel")
        }.disabled(s.base==nil)
-       if (s.motion[k] ?? "auto") != (a.fixo?.first{$0.forcado==true}?.estado ?? "auto"){refineButton("Aplicar movimento")}
-       if a.fixo?.first(where:{$0.tomada==d.mundo.tomada[s.frame]})?.forcado==true{Text("Definido manualmente").font(.caption)}
+       if (s.motion[k] ?? "auto") != (a.fixo?.first{$0.forcado==true}?.estado ?? "auto"){refineButton(ui("Aplicar movimento", "Apply motion"))}
+       if a.fixo?.first(where:{$0.tomada==d.mundo.tomada[s.frame]})?.forcado==true{Text(ui("Definido manualmente", "Set manually")).font(.caption)}
       }
       if tuning,let t=a.distancia_camera?.text(s.frame){Text(t).font(.caption).foregroundColor(.secondary)}}
      }
-     DisclosureGroup("Corrigir o resultado",isExpanded:$tuning){VStack(alignment:.leading,spacing:10){ground(d);targets(d)}.padding(.top,4)}
+     DisclosureGroup(ui("Corrigir o resultado", "Adjust result"),isExpanded:$tuning){VStack(alignment:.leading,spacing:10){ground(d);targets(d)}.padding(.top,4)}
     }
    }.padding(16).disabled(s.busy)
   }
@@ -1128,14 +1160,14 @@ extension Studio {
  func exportScene(){
   let ext="blend"
   guard !busy,!exporting,let result=output else{return}
-  guard !making4D else{status="Aguarde a geração dos gaussianos para exportar a cena completa.";return}
+  guard !making4D else{status=ui("Aguarde a geração dos gaussianos para exportar a cena completa.", "Wait for Gaussian splats to finish before exporting the complete scene.");return}
   let cloud=[light4D,!light4D].compactMap{try? SplatScene.url(result,file,light:$0)}.first{FileManager.default.fileExists(atPath:$0.path)}
-  guard splats != nil,let cloud else{status="Gere os gaussianos antes de exportar a cena completa.";return}
+  guard splats != nil,let cloud else{status=ui("Gere os gaussianos antes de exportar a cena completa.", "Generate Gaussian splats before exporting the complete scene.");return}
   let panel=NSSavePanel()
   panel.nameFieldStringValue=file.deletingPathExtension().lastPathComponent+" - Tracking."+ext
   panel.allowedContentTypes=[UTType(filenameExtension:ext) ?? .data]
   guard panel.runModal() == .OK,let destination=panel.url else{return}
-  guard !FileManager.default.fileExists(atPath:destination.path) else{status="Escolha um nome novo para preservar a cena existente.";return}
+  guard !FileManager.default.fileExists(atPath:destination.path) else{status=ui("Escolha um nome novo para preservar a cena existente.", "Choose a new name to preserve the existing scene.");return}
   pause()
   let task=Process(),pipe=Pipe()
   task.executableURL=root.appendingPathComponent(".venv/bin/python")
@@ -1145,11 +1177,11 @@ extension Studio {
    let error=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
    DispatchQueue.main.async{
     self?.exporting=false
-    self?.status=t.terminationStatus==0 ? "Cena completa salva em "+destination.path:(error.isEmpty ? "Não consegui exportar a cena.":error)
+    self?.status=t.terminationStatus==0 ? ui("Cena completa salva em ", "Complete scene saved to ")+destination.path:(error.isEmpty ? ui("Não consegui exportar a cena.", "Could not export the scene."):error)
    }
   }
-  exporting=true;status="Exportando cena editável…"
-  do{try task.run()}catch{exporting=false;status="Motor de exportação indisponível."}
+  exporting=true;status=ui("Exportando cena editável…", "Exporting editable scene…")
+  do{try task.run()}catch{exporting=false;status=ui("Motor de exportação indisponível.", "Export engine unavailable.")}
  }
  var asked:[String]{names.split(separator:",").map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}}
  func asks(_ n:String)->Bool{asked.contains{$0.compare(n,options:[.caseInsensitive,.diacriticInsensitive]) == .orderedSame}}
@@ -1162,19 +1194,19 @@ extension Panel {
  var markControls:some View{
   VStack(alignment:.leading,spacing:6){
    HStack{
-    Button("Desfazer ⌘Z"){s.undo?.undo()}.keyboardShortcut("z",modifiers:.command).disabled(!s.undoAvailable || s.busy)
-    if !s.rects.isEmpty || !s.dots.isEmpty{Button("Limpar marcas"){s.saveEdit("Limpar marcas");s.clearMarks()}}
+    Button(ui("Desfazer ⌘Z", "Undo ⌘Z")){s.undo?.undo()}.keyboardShortcut("z",modifiers:.command).disabled(!s.undoAvailable || s.busy)
+    if !s.rects.isEmpty || !s.dots.isEmpty{Button(ui("Limpar marcas", "Clear marks")){s.saveEdit(ui("Limpar marcas", "Clear marks"));s.clearMarks()}}
    }
    ForEach([true,false],id:\.self){area in
     let frames=area ? s.rects.map{$0.0}:s.dots.map{$0.0}
     ForEach(Array(frames.enumerated()),id:\.offset){i,f in
      HStack{
-      Button("\(area ? "Área":"Ponto") \(i+1) · quadro \(f+1)"){s.pause();s.seek(f)}.buttonStyle(.plain)
+      Button(ui("\(area ? "Área":"Ponto") \(i+1) · quadro \(f+1)", "\(area ? "Area":"Point") \(i+1) · frame \(f+1)")){s.pause();s.seek(f)}.buttonStyle(.plain)
       Spacer()
       if !area && !s.marksChanged && s.data?.areas["Ponto_\(i+1)"]?.unconfirmed(s.frame)==true{
-       Text("Sem medição").font(.caption).foregroundColor(.orange).help("Neste quadro só há uma estimativa. O ponto fica oculto até ser localizado.")
+       Text(ui("Sem medição", "No measurement")).font(.caption).foregroundColor(.orange).help(ui("Neste quadro só há uma estimativa. O ponto fica oculto até ser localizado.", "Only an estimate is available for this frame. The point stays hidden until located."))
       }
-      Button{ s.removeMark(area,i) }label:{Image(systemName:"xmark.circle")}.help("Remover esta marca").accessibilityLabel("Remover \(area ? "área":"ponto") \(i+1)")
+      Button{ s.removeMark(area,i) }label:{Image(systemName:"xmark.circle")}.help(ui("Remover esta marca", "Remove this mark")).accessibilityLabel(ui("Remover \(area ? "área":"ponto") \(i+1)", "Remove \(area ? "area":"point") \(i+1)"))
      }
     }
    }
@@ -1184,44 +1216,44 @@ extension Panel {
  func refineButton(_ title:String)->some View{
   VStack(alignment:.leading,spacing:4){
    Button(title){s.run(refine:true)}.disabled(s.base==nil || s.marksChanged)
-   if s.marksChanged{Text("Rastreie as marcas alteradas ou desfaça a edição.").font(.caption).foregroundColor(.orange)}
-   if s.base==nil{Text("Resultado antigo. Confira as marcas e rastreie para editar.").font(.caption).foregroundColor(.secondary)}
+   if s.marksChanged{Text(ui("Rastreie as marcas alteradas ou desfaça a edição.", "Track the edited marks or undo the edit.")).font(.caption).foregroundColor(.orange)}
+   if s.base==nil{Text(ui("Resultado antigo. Confira as marcas e rastreie para editar.", "Older result. Check marks and track again to edit.")).font(.caption).foregroundColor(.secondary)}
   }
  }
  @ViewBuilder func ground(_ d:SceneData)->some View{
   let planes=d.areas.filter{$0.value.tipo=="superficie"}.keys.sorted()
-  Divider();Text("Chão").font(.headline)
-  Picker("Plano",selection:$s.floor){Text("Automático").tag("auto");Text("Não alinhar").tag("nao");ForEach(planes,id:\.self){Text($0).tag($0)}}
+  Divider();Text(ui("Chão", "Floor")).font(.headline)
+  Picker(ui("Plano", "Plane"),selection:$s.floor){Text(ui("Automático", "Automatic")).tag("auto");Text(ui("Não alinhar", "Do not align")).tag("nao");ForEach(planes,id:\.self){Text(plainName($0)).tag($0)}}
   if let g=d.ground(s.frame){
-   if let t=g.aviso{Text(t).font(.caption).foregroundColor(.orange).fixedSize(horizontal:false,vertical:true)}
+   if let t=g.aviso{Text(diagnostic(t)).font(.caption).foregroundColor(.orange).fixedSize(horizontal:false,vertical:true)}
   }
-  refineButton("Aplicar chão")
+  refineButton(ui("Aplicar chão", "Apply floor"))
  }
  @ViewBuilder func targets(_ d:SceneData)->some View{
   let ids=d.areas.filter{$0.value.tipo != "camera" && $0.value.tipo != "cenario"}.keys.sorted()
-  Divider();Text("Alvos").font(.headline)
-  if ids.isEmpty{Text("Nada rastreado para usar como alvo.").font(.callout).foregroundColor(.secondary)}else{
-   Picker("Quem",selection:Binding(get:{s.who},set:{s.who=$0;s.side="";s.joint=""})){ForEach(ids,id:\.self){Text($0).tag($0)}}
+  Divider();Text(ui("Alvos", "Targets")).font(.headline)
+  if ids.isEmpty{Text(ui("Nada rastreado para usar como alvo.", "No tracked items to use as targets.")).font(.callout).foregroundColor(.secondary)}else{
+   Picker(ui("Quem", "Subject"),selection:Binding(get:{s.who},set:{s.who=$0;s.side="";s.joint=""})){ForEach(ids,id:\.self){Text(plainName($0)).tag($0)}}
    if let kind=s.bodyLike{
-    Picker("Parte",selection:$s.joint){Text("Inteiro").tag("");ForEach(kind=="corpo" ? bodyJoints:handJoints,id:\.self){Text((joints[$0] ?? $0).capitalized).tag($0)}}
-    if kind=="mao" || !(s.joint.isEmpty || s.joint=="nariz"){Picker("Lado",selection:$s.side){Text(kind=="mao" ? "Qualquer":"Escolha").tag("");Text("Esquerda").tag("esquerda");Text("Direita").tag("direita")}}
+    Picker(ui("Parte", "Part"),selection:$s.joint){Text(ui("Inteiro", "Whole")).tag("");ForEach(kind=="corpo" ? bodyJoints:handJoints,id:\.self){Text((joints[$0] ?? $0).capitalized).tag($0)}}
+    if kind=="mao" || !(s.joint.isEmpty || s.joint=="nariz"){Picker(ui("Lado", "Side"),selection:$s.side){Text(kind=="mao" ? ui("Qualquer", "Any"):ui("Escolha", "Choose")).tag("");Text(ui("Esquerda", "Left")).tag("esquerda");Text(ui("Direita", "Right")).tag("direita")}}
    }
-   if !s.wishes.isEmpty{Picker("Distância até",selection:$s.link){Text("Nenhum").tag(-1);ForEach(s.wishes.indices,id:\.self){i in Text("\(i+1). \(s.wishes[i].name)").tag(i)}}}
-   Button("Adicionar alvo"){s.addWish()}.disabled(!s.wishReady)
+   if !s.wishes.isEmpty{Picker(ui("Distância até", "Distance to"),selection:$s.link){Text(ui("Nenhum", "None")).tag(-1);ForEach(s.wishes.indices,id:\.self){i in Text("\(i+1). \(s.wishes[i].name)").tag(i)}}}
+   Button(ui("Adicionar alvo", "Add target")){s.addWish()}.disabled(!s.wishReady)
    ForEach(Array(s.wishes.enumerated()),id:\.offset){i,w in
     VStack(alignment:.leading,spacing:2){
-     HStack{Text("\(i+1). \(w.name)").lineLimit(1);Spacer();Button{ s.dropWish(i) }label:{Image(systemName:"xmark")}.buttonStyle(.plain).help("Remover alvo")}
+     HStack{Text("\(i+1). \(w.name)").lineLimit(1);Spacer();Button{ s.dropWish(i) }label:{Image(systemName:"xmark")}.buttonStyle(.plain).help(ui("Remover alvo", "Remove target"))}
      if let t=s.target(i){
       if t.estado=="ambiguo"{
-       Text("Mais de um candidato. Escolha:").font(.caption).foregroundColor(.orange)
-       ForEach(t.candidatos,id:\.self){c in Button(c){s.saveEdit("Escolher alvo");s.wishes[i].id=c;s.edited=true}.controlSize(.small)}
-      }else{Text((t.estados?.indices.contains(s.frame)==true ? t.estados![s.frame]:t.estado)+(t.gap(s.frame).map{" · \(Int($0.rounded())) px até \((w.interage_com ?? 0)+1)"} ?? "")).font(.caption).foregroundColor(.secondary)}
-      if let motion=t.movimento_cena,motion.indices.contains(s.frame){Text(["fixo":"Fixo","movel":"Móvel"][motion[s.frame]] ?? "Indefinido").font(.caption)}
+       Text(ui("Mais de um candidato. Escolha:", "Multiple candidates. Choose one:")).font(.caption).foregroundColor(.orange)
+       ForEach(t.candidatos,id:\.self){c in Button(plainName(c)){s.saveEdit(ui("Escolher alvo", "Choose target"));s.wishes[i].id=c;s.edited=true}.controlSize(.small)}
+      }else{let state=t.estados?.indices.contains(s.frame)==true ? t.estados![s.frame]:t.estado; Text((plainState[state] ?? state)+(t.gap(s.frame).map{" · \(Int($0.rounded())) px \(ui("até","to")) \((w.interage_com ?? 0)+1)"} ?? "")).font(.caption).foregroundColor(.secondary)}
+      if let motion=t.movimento_cena,motion.indices.contains(s.frame){Text(["fixo":ui("Fixo", "Static"),"movel":ui("Móvel", "Moving")][motion[s.frame]] ?? ui("Indefinido", "Unknown")).font(.caption)}
       if let t=t.distancia_camera?.text(s.frame){Text(t).font(.caption).foregroundColor(.secondary)}
-     }else{Text("Ainda não medido").font(.caption).foregroundColor(.secondary)}
+     }else{Text(ui("Ainda não medido", "Not measured yet")).font(.caption).foregroundColor(.secondary)}
     }
    }
-   if !s.wishes.isEmpty || s.edited{refineButton("Medir alvos")}
+   if !s.wishes.isEmpty || s.edited{refineButton(ui("Medir alvos", "Measure targets"))}
   }
  }
 }
@@ -1251,6 +1283,12 @@ extension Panel {
    }
   }
   if CommandLine.arguments.contains("--check"){
+   if let expected=ProcessInfo.processInfo.environment["MOV_TO_3D_CHECK_LANGUAGE"] {
+    guard ui("pt","en")==expected, plainName("Corpo_1")==ui("Corpo 1","Body 1"),
+          diagnostic("Rosto não localizado")==ui("Rosto não localizado","Face not found"),
+          diagnostic("unknown")=="unknown" else {exit(46)}
+   }
+   guard prefersPortuguese(["pt-BR"]), prefersPortuguese(["pt_PT"]), !prefersPortuguese(["en-US","pt-BR"]), !prefersPortuguese([]) else {exit(45)}
    let defaults=Studio(); guard defaults.deep, defaults.automatic4D, !defaults.light4D, defaults.names.isEmpty else {exit(42)}
    do{
     defaults.viewpoint = .side
@@ -1271,7 +1309,7 @@ extension Panel {
     guard s.wishes.map(\.interage_com)==[nil,0,nil],String(data:try JSONEncoder().encode(Wish(id:"A")),encoding:.utf8)=="{\"id\":\"A\"}" else{print("Alvos");exit(11)}
     let raw=#"{"pedido":{"id":"Corpo","lado":"esquerda","articulacao":"punho"},"candidatos":["Corpo"],"estado":"medida","id":"Corpo","pixels":[[1,2],null],"xyz":[[1,2,3],null],"distancia_px":[4.5,null]}"#
     let t=try JSONDecoder().decode(Target.self,from:Data(raw.utf8))
-    guard t.pixel(0)==[1,2],t.pixel(1)==nil,t.place(0)==V(1,2,3),t.gap(0)==4.5,t.gap(1)==nil,t.pedido?.name=="Corpo, punho, esquerda" else{print("Leitura do alvo");exit(12)}
+    guard t.pixel(0)==[1,2],t.pixel(1)==nil,t.place(0)==V(1,2,3),t.gap(0)==4.5,t.gap(1)==nil,t.pedido?.name==ui("Corpo, punho, esquerda", "Body, wrist, left"),t.pedido?.id=="Corpo",t.pedido?.lado=="esquerda" else{print("Leitura do alvo");exit(12)}
     guard let at=CommandLine.arguments.firstIndex(of:"--check"),CommandLine.arguments.count>at+1 else{print("ok");exit(0)}
     let d=try SceneData.read(URL(fileURLWithPath:CommandLine.arguments[at+1]))
     for i in 0..<d.quadros{
@@ -1297,9 +1335,9 @@ final class Keeper:NSObject,NSApplicationDelegate {
  func applicationShouldTerminate(_ app:NSApplication)->NSApplication.TerminateReply{
   guard let s=studio,s.busy || s.exporting else{return .terminateNow}
   let a=NSAlert()
-  a.messageText=s.exporting ? "A cena ainda está sendo exportada.":"O rastreio ainda está em andamento."
-  a.informativeText="Sair agora cancela esse trabalho. Você pode fechar ou minimizar a janela que ele continua."
-  a.addButton(withTitle:"Continuar trabalhando");a.addButton(withTitle:"Sair mesmo assim")
+  a.messageText=s.exporting ? ui("A cena ainda está sendo exportada.", "The scene is still exporting."):ui("O rastreio ainda está em andamento.", "Tracking is still running.")
+  a.informativeText=ui("Sair agora cancela esse trabalho. Você pode fechar ou minimizar a janela que ele continua.", "Quitting now cancels this task. Close or minimize the window to keep it running.")
+  a.addButton(withTitle:ui("Continuar trabalhando", "Keep working"));a.addButton(withTitle:ui("Sair mesmo assim", "Quit anyway"))
   return a.runModal() == .alertFirstButtonReturn ? .terminateCancel:.terminateNow
  }
  func applicationWillTerminate(_ n:Notification){
@@ -1332,7 +1370,7 @@ extension Studio {
   guard file==video else{return false}
   if output==nil{
    start=max(0,min(old.start,total));seconds=min(old.seconds,total-start);reset()
-   status=old.result==nil ? "Seu trabalho voltou como estava. Clique em Rastrear quando quiser.":"O resultado salvo não está mais no lugar. Rastreie este trecho de novo."
+   status=old.result==nil ? ui("Seu trabalho voltou como estava. Clique em Rastrear quando quiser.", "Session restored. Click Track when ready."):ui("O resultado salvo não está mais no lugar. Rastreie este trecho de novo.", "Saved result not found. Track this range again.")
   }
   let message=status
   old.recipe.apply(self);floor=old.recipe.floor
