@@ -868,7 +868,7 @@ def main(argv=None):
     p.add_argument("video"); p.add_argument("areas"); p.add_argument("saida")
     p.add_argument("--recuperar-cor",action="store_true",help="experimental, usa cor para preencher lacunas de identificação")
     p.add_argument("--passo", type=int, default=4, help="distância em pixels entre gaussians, no lado maior de até 640")
-    p.add_argument("--cache", default=str(Path.home() / "Library/Caches/TrackAnythingStudio"))
+    p.add_argument("--cache", default=str(Path.home() / "Library/Caches/TrackAnything3D"))
     p.add_argument("--previa", action="store_true", help="grava também previa.mp4 com o vídeo e a reconstrução lado a lado")
     a = p.parse_args(argv)
     result = json.loads(Path(a.areas).read_text())

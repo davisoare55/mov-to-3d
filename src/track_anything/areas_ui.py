@@ -516,7 +516,7 @@ class TRACKANYTHING_PT_areas(bpy.types.Panel):
     bl_label = "Áreas"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Track Anything"
+    bl_category = "Track Anything 3D"
     bl_parent_id = "TRACKANYTHING_PT_main"
 
     def draw(self, context):
@@ -550,7 +550,7 @@ class TRACKANYTHING_PT_areas_more(bpy.types.Panel):
     bl_label = "Ajustes"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Track Anything"
+    bl_category = "Track Anything 3D"
     bl_parent_id = "TRACKANYTHING_PT_areas"
     bl_options = {"DEFAULT_CLOSED"}
 

@@ -13,7 +13,7 @@ import numpy as np
 
 FORMAT = 4
 MAX_FRAMES = 600
-MODELS = Path(os.environ.get("TRACK_ANYTHING_MODELS") or Path.home() / "Library/Application Support/TrackAnythingStudio/models").expanduser()
+MODELS = Path(os.environ.get("TRACK_ANYTHING_MODELS") or Path.home() / "Library/Application Support/TrackAnything3D/models").expanduser()
 QUALITY = {"leve": 960, "padrao": 1280, "maxima": 1920}
 FUNDO, ROSTO, MAO, CORPO = 0, 1, 2, 3
 LK = dict(winSize=(21, 21), maxLevel=4,
@@ -657,7 +657,7 @@ def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, e
         raise ValueError("Selecione de 1 a 6 pessoas")
     base = signature(video, first, count, quality, None, every)
     full = signature(video, first, count, quality, masks, every)
-    cache = Path(cache or Path.home() / "Library/Caches/TrackAnythingStudio")
+    cache = Path(cache or Path.home() / "Library/Caches/TrackAnything3D")
     cache.mkdir(parents=True, exist_ok=True)
     # Leituras inteiras da versão anterior continuam valendo.
     old = cache / f"leitura-{full}{f'-p{people}-2' if people > 1 else ''}.npz"
@@ -850,7 +850,7 @@ def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print
     """Profundidade e nomes. Cada parte é guardada: pedir um nome novo não refaz os antigos."""
     import subprocess
     import tempfile
-    cache = Path(cache or Path.home() / "Library/Caches/TrackAnythingStudio")
+    cache = Path(cache or Path.home() / "Library/Caches/TrackAnything3D")
     # Profundidade e nomes dependem só do vídeo: mudar pessoas ou corpo não os refaz.
     base, n, first = str(data["key"]).split("-")[0], int(data["n"]), int(data["first"])
     names = list(dict.fromkeys(SAM_NAMES.get(plain(x), x.strip()) for x in names))

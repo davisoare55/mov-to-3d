@@ -431,7 +431,7 @@ def main(argv=None):
     dense = None
     if world and world["names"]:
         from areas_target import prepare
-        dense = prepare(a.video, int(data["first"]), int(data["n"]), world["names"], a.cache or Path.home() / "Library/Caches/TrackAnythingStudio", cuts, people=world["gente"],
+        dense = prepare(a.video, int(data["first"]), int(data["n"]), world["names"], a.cache or Path.home() / "Library/Caches/TrackAnything3D", cuts, people=world["gente"],
                         body=(data["body"], data["body_world"], data["body_score"]) if "corpo" in a.areas else None,
                         way=(data["tracks"], data["cls"], data["size"]), alone=a.pessoas == 1)
         if dense[3] is not None:        # o corpo sem as leituras de outra pessoa
@@ -440,12 +440,12 @@ def main(argv=None):
         from areas_sensor import load_frames
         return load_frames(a.video, int(data["first"]), int(data["n"]), 1280)[:2]
     stage(3)
-    result = solve(data, a.areas, a.focal, boxes, points, world, ground=ground, modes=modes, fine=fine, control=control, cuts=cuts, auto=a.ciclo=="auto", cache=a.cache or Path.home() / "Library/Caches/TrackAnythingStudio", dense=dense, read=read)
+    result = solve(data, a.areas, a.focal, boxes, points, world, ground=ground, modes=modes, fine=fine, control=control, cuts=cuts, auto=a.ciclo=="auto", cache=a.cache or Path.home() / "Library/Caches/TrackAnything3D", dense=dense, read=read)
     stage(4)
     if discover and "Corpo" in result["areas"]:
         from areas_mesh import capture_body
         try:
-            capture_body(result,a.video,a.saida,a.cache or Path.home() / "Library/Caches/TrackAnythingStudio", data, world.get("gente") if world else None)
+            capture_body(result,a.video,a.saida,a.cache or Path.home() / "Library/Caches/TrackAnything3D", data, world.get("gente") if world else None)
         except Exception as e:
             result["avisos"].append(f"Malha 3D indisponível: {e}")
             print(result["avisos"][-1])

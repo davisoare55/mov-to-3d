@@ -161,7 +161,7 @@ if __name__=="__main__":
     ap.add_argument("areas")
     ap.add_argument("saida")
     ap.add_argument("--medir",type=int,nargs="?",const=1,default=0,metavar="QUADROS",help="esconde do treino blocos desse tamanho e mede neles")
-    ap.add_argument("--cache",type=Path,default=Path.home()/"Library/Caches/TrackAnythingStudio")
+    ap.add_argument("--cache",type=Path,default=Path.home()/"Library/Caches/TrackAnything3D")
     ap.add_argument("--leve",action="store_true",help="Referência espacial com menos pontos e sem malha corporal")
     a=ap.parse_args()
     result=export(a.video,a.areas,a.saida,a.cache,a.medir,a.leve)

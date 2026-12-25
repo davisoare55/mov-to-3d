@@ -1,4 +1,4 @@
-"""Track Anything Studio: Blender add-on. The engine modules beside it run outside Blender."""
+"""Track Anything 3D: Blender add-on. The engine modules beside it run outside Blender."""
 try:
     import bpy
 except ModuleNotFoundError:    # the engine and its tests run without Blender
@@ -9,17 +9,17 @@ if bpy:
 
     class TRACKANYTHING_AP_preferences(bpy.types.AddonPreferences):
         bl_idname = __package__
-        root: bpy.props.StringProperty(name="Track Anything Studio folder", subtype="DIR_PATH",
+        root: bpy.props.StringProperty(name="Track Anything 3D folder", subtype="DIR_PATH",
                                        description="Repository folder where scripts/setup.sh was run")
 
         def draw(self, context):
             self.layout.prop(self, "root")
 
     class TRACKANYTHING_PT_main(bpy.types.Panel):
-        bl_label = "Track Anything"
+        bl_label = "Track Anything 3D"
         bl_space_type = "VIEW_3D"
         bl_region_type = "UI"
-        bl_category = "Track Anything"
+        bl_category = "Track Anything 3D"
 
         def draw(self, context):
             pass

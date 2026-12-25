@@ -14,7 +14,7 @@ let root:URL = {
  return options.first{FileManager.default.fileExists(atPath:$0.appendingPathComponent(engine).path)} ?? up
 }()
 /// Resultados e cenas geradas ficam fora do repositório.
-let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("TrackAnythingStudio")
+let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("TrackAnything3D")
 typealias V = SIMD3<Double>
 typealias M = [[Double]]
 func vec(_ a:[Double])->V { a.count==3 ? V(a[0],a[1],a[2]) : .zero }
@@ -461,7 +461,7 @@ final class Studio:ObservableObject {
     r.apply(self);base=r
     if r.floor=="nao" || r.floor=="auto" || d.areas[r.floor]?.tipo=="superficie"{floor=r.floor}
    }else{status="Resultado anterior sem configuração salva. Para editar, marque e rastreie o trecho novamente."}
-  }catch{status="Arquivo inválido. Abra um resultado salvo pelo Track Anything."}
+  }catch{status="Arquivo inválido. Abra um resultado salvo pelo Track Anything 3D."}
  }
  func choose(_ json:Bool){
   pause();let p=NSOpenPanel();p.allowedContentTypes=json ? [.json]:[.movie,.video];p.allowsMultipleSelection=false
@@ -984,7 +984,7 @@ struct Panel:View {
   VStack(spacing:0){
    HStack(spacing:14){
     Image(systemName:"viewfinder").font(.title).foregroundColor(mint)
-    Text("Track Anything").font(.title3.bold())
+    Text("Track Anything 3D").font(.title3.bold())
     Divider().frame(height:18)
     Text(s.file.lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
     Spacer()
@@ -1288,7 +1288,7 @@ extension Panel {
  // O estado mora no app, não na janela: fechar, minimizar ou reabrir mostra o mesmo trabalho.
  @NSApplicationDelegateAdaptor(Keeper.self) var keeper
  @StateObject var studio=Studio(restoring:true)
- var body:some Scene{Window("Track Anything",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
+ var body:some Scene{Window("Track Anything 3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
 }
 final class Keeper:NSObject,NSApplicationDelegate {
  weak var studio:Studio?

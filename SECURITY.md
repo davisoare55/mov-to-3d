@@ -10,7 +10,7 @@ Only the latest version on `main` receives fixes.
 
 **Files you open.** Videos are decoded by OpenCV and macOS, and results are JSON checked before use. Open videos and results only from people you trust, as with any video tool. The app does not run in Apple's sandbox.
 
-**Models.** Every model has a fixed address, size and SHA-256 in `src/track_anything_studio/models.json`. A file that differs is deleted before anything loads it. `track-anything doctor --verify-models` checks them again.
+**Models.** Every model has a fixed address, size and SHA-256 in `src/track_anything_3d/models.json`. A file that differs is deleted before anything loads it. `track-anything doctor --verify-models` checks them again.
 
 **AI agents (MCP server).**
 

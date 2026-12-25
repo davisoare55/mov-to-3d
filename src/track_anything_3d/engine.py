@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SUPPORT = Path.home() / "Library/Application Support/TrackAnythingStudio"
+SUPPORT = Path.home() / "Library/Application Support/TrackAnything3D"
 AREAS = {"camera": "camera", "face": "rosto", "hands": "maos", "body": "corpo", "depth": "profundidade"}
 QUALITY = {"light": "leve", "standard": "padrao", "maximum": "maxima"}
 FORMAT = "track-anything-areas/1"

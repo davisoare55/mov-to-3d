@@ -84,7 +84,7 @@ def engine_root():
     for option in options:
         if option and (Path(option) / "src/track_anything/areas.py").is_file():
             return Path(option)
-    raise ValueError("Informe a pasta do Track Anything Studio nas preferências do add-on")
+    raise ValueError("Informe a pasta do Track Anything 3D nas preferências do add-on")
 
 
 def worker_python(configured=""):

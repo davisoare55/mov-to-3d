@@ -9,7 +9,7 @@
 ## Changing the code
 
 - `src/track_anything/`: engine and Blender add-on. `areas.py` is the entry point, `areas_splats.py` builds gaussians, `areas_ui.py` is the Blender panel.
-- `src/track_anything_studio/`: command line, MCP server, model downloads.
+- `src/track_anything_3d/`: command line, MCP server, model downloads.
 - `scripts/`: setup and Blender export. `app/Studio.swift`: the Mac app.
 - `src/track_anything/geocalib/` and `body_mlx/`: code from other projects. Change as little as possible and record it in `THIRD_PARTY.md`.
 - Two environments: `.venv` (Python 3.12) and `.venv-sam31` (Python 3.13, `envs/sam31`). Do not merge them.

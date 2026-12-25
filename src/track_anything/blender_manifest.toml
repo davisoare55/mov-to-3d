@@ -1,11 +1,11 @@
 schema_version = "1.0.0"
-id = "track_anything_studio"
+id = "track_anything_3d"
 version = "0.5.0"
-name = "Track Anything Studio"
+name = "Track Anything 3D"
 tagline = "Track cameras, people and objects from one video"
 maintainer = "Davi Soares"
 type = "add-on"
-website = "https://github.com/davisoare55/track-anything-studio"
+website = "https://github.com/davisoare55/track-anything-3d"
 tags = ["Tracking", "Camera"]
 blender_version_min = "4.4.0"
 license = ["SPDX:GPL-3.0-or-later"]

@@ -42,7 +42,7 @@ def fetch(m, folder, opener=urllib.request.urlopen):
     handle, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".download-")
     h, size = hashlib.sha256(), 0
     try:
-        request = urllib.request.Request(m["url"], headers={"User-Agent": "track-anything-studio"})  # noqa: S310
+        request = urllib.request.Request(m["url"], headers={"User-Agent": "track-anything-3d"})  # noqa: S310
         with os.fdopen(handle, "wb") as out, opener(request, timeout=60) as source:
             while block := source.read(CHUNK):
                 size += len(block)

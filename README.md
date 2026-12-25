@@ -1,8 +1,8 @@
-# Track Anything Studio
+# Track Anything 3D
 
 **Turn one ordinary video into an editable 3D scene: camera, objects, people, hands and faces. Runs on your Mac, and AI agents can drive it.**
 
-[![CI](https://github.com/davisoare55/track-anything-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/track-anything-studio/actions/workflows/ci.yml)
+[![CI](https://github.com/davisoare55/track-anything-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/track-anything-3d/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)
 
@@ -26,8 +26,8 @@ There are four ways in, all on the same engine: a Mac app, a Blender add-on, a c
 You need a Mac with Apple silicon, [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 10 GB free. Blender 4.4 or newer is optional.
 
 ```bash
-git clone https://github.com/davisoare55/track-anything-studio.git
-cd track-anything-studio
+git clone https://github.com/davisoare55/track-anything-3d.git
+cd track-anything-3d
 scripts/setup.sh
 ```
 
@@ -51,7 +51,7 @@ No models yet? `examples/demo.areas.json` is a finished result, ready for the `b
 
 ```bash
 app/build.sh
-open "app/Track Anything.app"
+open "app/Track Anything 3D.app"
 ```
 
 It needs Apple's command line tools (`xcode-select --install`). The interface is in Portuguese for now. English is a welcome [contribution](CONTRIBUTING.md).
@@ -62,7 +62,7 @@ It needs Apple's command line tools (`xcode-select --install`). The interface is
 /Applications/Blender.app/Contents/MacOS/Blender --command extension build --source-dir src/track_anything
 ```
 
-Install the `.zip` from Blender's preferences, then set the add-on's *Track Anything Studio folder* to this repository.
+Install the `.zip` from Blender's preferences, then set the add-on's *Track Anything 3D folder* to this repository.
 
 ## Use it from an AI agent
 
@@ -72,7 +72,7 @@ Add this to your MCP client, with your own paths:
 {
   "mcpServers": {
     "track-anything": {
-      "command": "/path/to/track-anything-studio/.venv/bin/track-anything",
+      "command": "/path/to/track-anything-3d/.venv/bin/track-anything",
       "args": ["mcp", "--allow", "/path/to/your/videos"]
     }
   }
@@ -106,7 +106,7 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 
 ## Privacy
 
-Your videos stay on your Mac. There is no account, no telemetry and no upload. The network is used only by `scripts/setup.sh` and `track-anything models`. Intermediate files are kept in `~/Library/Caches/TrackAnythingStudio`, which you can delete at any time.
+Your videos stay on your Mac. There is no account, no telemetry and no upload. The network is used only by `scripts/setup.sh` and `track-anything models`. Intermediate files are kept in `~/Library/Caches/TrackAnything3D`, which you can delete at any time.
 
 ## Contributing and licence
 

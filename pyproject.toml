@@ -3,7 +3,7 @@ requires = ["hatchling==1.29.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "track-anything-studio"
+name = "track-anything-3d"
 version = "0.5.0"
 description = "Local 3D tracking of cameras, people and objects from one video, for Mac, Blender and AI agents"
 readme = "README.md"
@@ -27,16 +27,16 @@ dependencies = [
 ]
 
 [project.scripts]
-track-anything = "track_anything_studio.cli:main"
+track-anything = "track_anything_3d.cli:main"
 
 [project.urls]
-Source = "https://github.com/davisoare55/track-anything-studio"
+Source = "https://github.com/davisoare55/track-anything-3d"
 
 [dependency-groups]
 dev = ["hypothesis>=6.100", "pytest>=9", "ruff>=0.14"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/track_anything_studio"]
+packages = ["src/track_anything_3d"]
 
 [tool.uv]
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]

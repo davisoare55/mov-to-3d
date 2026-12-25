@@ -10,7 +10,7 @@ After the [quick start](../README.md#quick-start), add this to your MCP client:
 {
   "mcpServers": {
     "track-anything": {
-      "command": "/path/to/track-anything-studio/.venv/bin/track-anything",
+      "command": "/path/to/track-anything-3d/.venv/bin/track-anything",
       "args": ["mcp", "--allow", "/path/to/your/videos"]
     }
   }
@@ -20,10 +20,10 @@ After the [quick start](../README.md#quick-start), add this to your MCP client:
 For Claude Code:
 
 ```bash
-claude mcp add track-anything -- /path/to/track-anything-studio/.venv/bin/track-anything mcp --allow /path/to/your/videos
+claude mcp add track-anything -- /path/to/track-anything-3d/.venv/bin/track-anything mcp --allow /path/to/your/videos
 ```
 
-Repeat `--allow` for more folders. Without it, no video can be read. Use `--output FOLDER` to choose where jobs are saved. The default is `~/Library/Application Support/TrackAnythingStudio/agent-jobs`.
+Repeat `--allow` for more folders. Without it, no video can be read. Use `--output FOLDER` to choose where jobs are saved. The default is `~/Library/Application Support/TrackAnything3D/agent-jobs`.
 
 ## Tools
 

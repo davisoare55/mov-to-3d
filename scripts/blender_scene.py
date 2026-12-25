@@ -11,7 +11,7 @@ from track_anything.areas_splats_ui import montar_gaussianos
 from track_anything.areas_ui import montar
 
 scene = bpy.context.scene
-scene.name = "Track Anything"
+scene.name = "Track Anything 3D"
 group, camera = montar(result, video, scene)
 if pack:
     montar_gaussianos(pack, group, list(range(scene.frame_start, scene.frame_end + 1)))

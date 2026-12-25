@@ -1,4 +1,4 @@
-# Track Anything Studio
+# Track Anything 3D
 
 > Local 3D tracking of cameras, objects and people from one video, on Macs with Apple silicon. Mac app, Blender add-on, command line and MCP server. GPL-3.0-or-later.
 

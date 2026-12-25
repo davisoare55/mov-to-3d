@@ -12,7 +12,7 @@ from mcp.client import Client
 def test_agent_conversation(clips, fake_engine, tmp_path):
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TRACK_ANYTHING_PYTHON")}
     server = StdioServerParameters(command=sys.executable, env=env, args=[
-        "-m", "track_anything_studio", "mcp", "--allow", str(clips), "--output", str(tmp_path / "out")])
+        "-m", "track_anything_3d", "mcp", "--allow", str(clips), "--output", str(tmp_path / "out")])
 
     async def talk():
         async with Client(server) as c:
