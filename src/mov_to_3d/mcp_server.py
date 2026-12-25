@@ -81,7 +81,7 @@ def build(jobs):
 
     @tool(READ)
     def get_job(job_id: str) -> dict:
-        """State of a job, its files and, on failure, the end of its log."""
+        """State of a job, its files and, on failure, guidance for inspecting the log locally."""
         return jobs.describe(job_id)
 
     @tool(ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
