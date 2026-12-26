@@ -1085,7 +1085,8 @@ struct Panel:View {
      Divider()
      if s.data != nil{
      Button(ui("Exportar cena para Blender…", "Export scene to Blender…")){s.exportScene()}.disabled(s.output == nil || s.marksChanged || s.edited)
-     Text(ui("Leva a cena completa: câmera, alvos, pontos, corpo e gaussiano.", "Includes camera, targets, points, body and Gaussian splats.")).font(.caption).foregroundColor(.secondary)
+     Button(ui("Exportar tracking para After Effects…", "Export tracking to After Effects…")){s.exportScene(after:true)}.disabled(s.output == nil || s.marksChanged || s.edited)
+     Text(ui("Blender inclui corpo e gaussianos. After Effects inclui vídeo, câmera e nulos 3D.", "Blender includes body and splats. After Effects includes video, camera and 3D nulls.")).font(.caption).foregroundColor(.secondary)
      DisclosureGroup(ui("Personalizar alvos", "Customize targets")){VStack(alignment:.leading,spacing:8){
      Text(ui("Alvos opcionais", "Optional targets")).font(.headline)
      TextField(ui("Automático • detectar na cena", "Auto • detect in scene"),text:$s.names).textFieldStyle(.roundedBorder)
@@ -1157,12 +1158,12 @@ struct Panel:View {
  }
 }
 extension Studio {
- func exportScene(){
-  let ext="blend"
+ func exportScene(after:Bool=false){
+  let ext=after ? "jsx" : "blend"
   guard !busy,!exporting,let result=output else{return}
-  guard !making4D else{status=ui("Aguarde a geração dos gaussianos para exportar a cena completa.", "Wait for Gaussian splats to finish before exporting the complete scene.");return}
+  guard after || !making4D else{status=ui("Aguarde a geração dos gaussianos para exportar a cena completa.", "Wait for Gaussian splats to finish before exporting the complete scene.");return}
   let cloud=[light4D,!light4D].compactMap{try? SplatScene.url(result,file,light:$0)}.first{FileManager.default.fileExists(atPath:$0.path)}
-  guard splats != nil,let cloud else{status=ui("Gere os gaussianos antes de exportar a cena completa.", "Generate Gaussian splats before exporting the complete scene.");return}
+  guard after || (splats != nil && cloud != nil) else{status=ui("Gere os gaussianos antes de exportar a cena completa.", "Generate Gaussian splats before exporting the complete scene.");return}
   let panel=NSSavePanel()
   panel.nameFieldStringValue=file.deletingPathExtension().lastPathComponent+" - Tracking."+ext
   panel.allowedContentTypes=[UTType(filenameExtension:ext) ?? .data]
@@ -1171,13 +1172,17 @@ extension Studio {
   pause()
   let task=Process(),pipe=Pipe()
   task.executableURL=root.appendingPathComponent(".venv/bin/python")
-  task.arguments=[root.appendingPathComponent("scripts/export_studio.py").path,result.path,file.path,destination.path,cloud.path]
+  if after {
+   task.arguments=[root.appendingPathComponent("scripts/export_after.py").path,result.path,file.path,destination.path]
+  } else if let cloud {
+   task.arguments=[root.appendingPathComponent("scripts/export_studio.py").path,result.path,file.path,destination.path,cloud.path]
+  } else {return}
   task.standardError=pipe
   task.terminationHandler={ [weak self] t in
    let error=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
    DispatchQueue.main.async{
     self?.exporting=false
-    self?.status=t.terminationStatus==0 ? ui("Cena completa salva em ", "Complete scene saved to ")+destination.path:(error.isEmpty ? ui("Não consegui exportar a cena.", "Could not export the scene."):error)
+    self?.status=t.terminationStatus==0 ? ui("Exportação salva em ", "Export saved to ")+destination.path:(error.isEmpty ? ui("Não consegui exportar a cena.", "Could not export the scene."):error)
    }
   }
   exporting=true;status=ui("Exportando cena editável…", "Exporting editable scene…")

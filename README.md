@@ -24,6 +24,12 @@ Select a preview for the MP4. The ball trajectory includes estimated positions. 
 
 The synthetic demo follows a cup for 90 frames. The camera and the cup line up in the image, but the cup’s depth is off by about 55 cm. [See the measurements](#how-accurate-is-it) or [download the clip](examples/demo.mp4).
 
+## After Effects
+
+Track the camera, then choose **Export tracking to After Effects…**. In After Effects use **File → Scripts → Run Script File…** and select the generated JSX. Keep the original video available. The script references its local path. Only run scripts you trust.
+
+Creates a composition with the video, animated camera and zoom, and 3D nulls for full-length point and object tracks. Markers show tracking state changes. Scale is estimated. Meshes and Gaussian splats remain available through Blender.
+
 ## What it does
 
 - **Camera:** solves the camera path and lens, and builds a cloud of scene points.

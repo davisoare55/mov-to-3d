@@ -20,6 +20,12 @@ Abra cada prévia em MP4. A trajetória da bola inclui posições estimadas. [Mi
 
 A demonstração usa um [vídeo sintético de 90 quadros](examples/demo.mp4). Veja [os limites de precisão](#limites) antes de usar as distâncias em uma composição.
 
+## After Effects
+
+Rastreie a câmera e escolha **Exportar tracking para After Effects…**. No After Effects, abra **Arquivo → Scripts → Executar arquivo de script…** e selecione o JSX gerado. Mantenha o vídeo original disponível. O script inclui o caminho local do vídeo. Execute apenas scripts de confiança.
+
+A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para pontos e objetos com trajetórias da duração do trecho. Marcadores indicam mudanças de estado do rastreio. A escala é estimada. Para malhas e gaussianos, use o Blender.
+
 ## O que faz
 
 - **Câmera:** encontra o caminho e a lente da câmera e monta uma nuvem de pontos da cena.
