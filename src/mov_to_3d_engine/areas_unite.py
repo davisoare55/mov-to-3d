@@ -68,11 +68,18 @@ def unite(result, z):
         return z
     z = dict(z)
     for k in ("malha", "juntas", "origin"):
-        z[k] = (z[k] * scale.reshape(-1, *[1] * (z[k].ndim - 1))).astype(z[k].dtype)
+        z[k] = np.multiply(z[k], scale.reshape(-1, *[1] * (z[k].ndim - 1)),
+                           out=np.empty_like(z[k]), casting="unsafe")
     z["pose"] = z["pose"].copy()
     z["pose"][:, :, [0, 1, 2, 7]] *= scale[:, None, None].astype(z["pose"].dtype)
     z["escala"] = scale.astype(np.float32)
 
+    from areas_consensus import refine
+    old = z["juntas"][:,:,2].mean(1)
+    z = refine(result,z,trunk)
+    for t,(a,b) in trunk.items():
+        j = row[t]
+        trunk[t] = a,b+(z["juntas"][j,:,2].mean()-old[j])/scale[j]
     skin = {}
 
     def outline(t):
@@ -80,7 +87,7 @@ def unite(result, z):
             V = np.asarray(z["malha"][row[t]], float)
             V = V[V[:, 2] > 1e-6]
             p = flat(V, t)
-            skin[t] = p, V[:, 2], np.ptp(p[:, 1])
+            skin[t] = np.ascontiguousarray(p.T), V[:, 2], np.ptp(p[:, 1])
         return skin[t]
 
     def surface(t, uv):
@@ -90,9 +97,14 @@ def unite(result, z):
         out = np.full(len(uv), np.nan)
         for n, x in enumerate(uv):
             if np.isfinite(x).all():
-                q = np.hypot(*(p - x).T) < r
-                if q.sum() >= 5:
-                    out[n] = np.quantile(d[q], .1)
+                dx, dy = p[0]-x[0], p[1]-x[1]
+                q = dx*dx + dy*dy < r*r
+                if np.count_nonzero(q) >= 5:
+                    depths = d[q]
+                    pos = .1 * (len(depths) - 1)
+                    lo = int(pos)
+                    depths.partition((lo, lo + 1))
+                    out[n] = depths[lo] + (pos - lo) * (depths[lo+1] - depths[lo])
         return out
 
     report, hands = {}, []

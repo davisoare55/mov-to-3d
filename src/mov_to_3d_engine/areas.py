@@ -48,17 +48,41 @@ def clean(v):
     return v
 
 
+def camera_key(background, lens, depth, start=None):
+    import areas_solve as S
+    import areas_static as Q
+    from areas_sensor import digest
+    parts = [getattr(depth, k, None) for k in ("f", "D", "E", "scale")]
+    code = hashlib.sha256(Path(S.__file__).read_bytes() + Path(Q.__file__).read_bytes()).hexdigest()
+    return digest(code, lens.f, lens.c, [int(c) for c in lens.cuts], int(background["n"]),
+                 *(background[k] for k in ("tracks", "cls", "size")), *parts, *([start["R"], start["t"], start["zoom"]] if start else []))
+
+
+def focal_once(background, lens, depth, cache, log=print):
+    import areas_solve as S
+    from areas_sensor import load_part, save_part
+    if cache is None or getattr(depth, "E", None) is None:
+        return S.proven_focal(background, lens, depth, log=log)
+    key = camera_key(background, lens, depth)
+    path = Path(cache) / f"focal-{key}.npz"
+    saved = load_part(path) if path.is_file() else None
+    if saved and "focal" in saved:
+        value = saved["focal"]
+        if value.shape == () and value.dtype.kind == "f" and (value == 0 or .3 * lens.f < value < 3.4 * lens.f):
+            log("Prova da lente reaproveitada")
+            return float(value) or None
+    result = S.proven_focal(background, lens, depth, log=log)
+    save_part(path, {"focal": result or 0.})
+    return result
+
+
 def camera_once(background, lens, depth, cache, log=print, start=None):
     """Reaproveita a câmera quando trilhas, lente, profundidade e contas são exatamente as mesmas."""
     import areas_solve as S
-    import areas_static as Q
     if cache is None:
         return S.choose_camera(background, lens, depth, start)
-    from areas_sensor import digest, load_part, save_part
-    parts = [getattr(depth, k, None) for k in ("f", "D", "E", "scale")]
-    code = hashlib.sha256(Path(S.__file__).read_bytes() + Path(Q.__file__).read_bytes()).hexdigest()
-    key = digest(code, lens.f, lens.c, [int(c) for c in lens.cuts], int(background["n"]),
-                 *(background[k] for k in ("tracks", "cls", "size")), *parts, *([start["R"], start["t"], start["zoom"]] if start else []))
+    from areas_sensor import load_part, save_part
+    key = camera_key(background, lens, depth, start)
     path = Path(cache) / f"camera-{key}.npz"
     z = load_part(path) if path.is_file() else None
     if z is not None:
@@ -132,7 +156,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             background = without(background, dense[0], notes)
             background = steady_ground(background, dense, world, lens.cuts, notes)
         found = (scene or {}).get("fundo")
-        right = S.proven_focal(background, lens, depth, log=log) if source == "imagem" else None
+        right = focal_once(background, lens, depth, cache, log) if source == "imagem" else None
         if right:
             log(f"Lente corrigida pela prova: {lens.f:.0f} para {right:.0f} px")
             return solve(data, areas, scene=dict(focal=right, vez=1), **given)
@@ -449,6 +473,9 @@ def main(argv=None):
         except Exception as e:
             result["avisos"].append(f"Malha 3D indisponível: {e}")
             print(result["avisos"][-1])
+    if discover and "Camera" in result["areas"]:
+        from areas_polish import partial_depth
+        partial_depth(result)
     if a.alvo:
         from areas_targets import select_targets
         result["alvos"] = select_targets(result, a.alvo, data["tracks"], data["cls"])

@@ -364,7 +364,10 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
     else:
         M.depth, flesh = areas_mesh.sculpt(video, result, cam, keys, M.depth, mask[keys], cache, log)
     j = np.arange(0, len(keys), 3 if len(keys) >= 9 else 1)
-    move = lambda t: (mask[t] > 0) & ~M.still(t) | M.passing(t)
+    from functools import lru_cache
+    @lru_cache(maxsize=64)
+    def move(t):
+        return (mask[t] > 0) & ~M.still(t) | M.passing(t)
     blocked = [cv2.dilate(move(k).astype(np.uint8), np.ones((9, 9))) > 0 for k in keys[j]]
     static = G.static_set(cam, frames, keys[j], M.depth[j], blocked, 3 if light else 2)
     B = M.births(hold)
@@ -375,6 +378,9 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
     start, rounds = time.time(), rounds or (max(400, LIGHT * n) if light else max(1500, ROUNDS * n))
     learner = L.Learner(cam, frames, static, L.merge(seed), hold, rounds, longest=LONGEST)
     rng = np.random.default_rng(0)
+    if "_anchors" in result and not hold:
+        from areas_consensus import bind
+        flesh["quadros_ancorados"] = bind(learner,result["_anchors"],cam)
     fresh = [t for t in map(int, keys) if t not in set(hold)]
     for i in range(rounds):
         learner.step()
