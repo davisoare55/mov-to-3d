@@ -136,3 +136,22 @@ def test_shape_of_restores_full_frame_coordinates():
             expected = np.array([x.mean(), y.mean(), x.min(), y.min(), x.max()+1, y.max()+1])
             np.testing.assert_array_equal(actual[i, 1:], expected / (2/3))
             assert actual[i, 0] == len(x) / (2/3)**2
+
+
+def test_band_depth_matches_dense_with_dropouts_and_outliers(monkeypatch):
+    rng = np.random.default_rng(29)
+    refs = rng.normal(1, .07, 150)
+    refs[20:52] = np.nan
+    refs[78] += 2
+    grow = rng.normal(0, .02, 150)
+    grow[60:90] = np.nan
+    here = np.isfinite(refs)
+    fast = T.distance(refs, grow, here)
+
+    def fail(*args):
+        raise np.linalg.LinAlgError()
+
+    monkeypatch.setattr(T, "_band_distance", fail)
+    dense = T.distance(refs, grow, here)
+    np.testing.assert_allclose(fast, dense, rtol=0, atol=1e-8)
+    assert T.distance(np.full_like(refs, np.nan), grow, here) is None

@@ -521,6 +521,32 @@ def growth(O, step=5, least=8):
     return out
 
 
+def _band_distance(A, b, fixed, center, step):
+    """Solve the same robust objective using its narrow temporal bandwidth."""
+    from scipy.linalg import solveh_banded
+
+    n = A.shape[1]
+    # Acceleration rows never change weight. Each other row links at most two frames.
+    smooth = A[fixed:].T @ A[fixed:]
+    base = np.zeros((step + 1, n))
+    for offset in range(3):
+        base[offset, :n-offset] = smooth.diagonal(offset)
+    base[0] += 1e-8
+    rows, cols = np.nonzero(A[:fixed])
+    values = A[rows, cols]
+    pairs = np.flatnonzero(np.diff(rows) == 0)
+    weights = np.ones(fixed)
+    for _ in range(12):
+        band = base.copy()
+        weighted = values * weights[rows]
+        band[0] += np.bincount(cols, weighted * values, minlength=n)
+        band[step, cols[pairs]] += weighted[pairs] * values[pairs + 1]
+        rhs = np.bincount(cols, weighted * b[rows], minlength=n) + 1e-8 * center
+        x = solveh_banded(band, rhs, lower=True)
+        weights = 1 / (1 + ((A[:fixed] @ x - b[:fixed]) / 1.5)**2)
+    return x
+
+
 def distance(refs, grow, here, step=5, cuts=()):
     """Distância por quadro: leituras `refs` (log z, nan sem leitura) ligadas pela mudança de tamanho."""
     n = len(refs)
@@ -539,6 +565,14 @@ def distance(refs, grow, here, step=5, cuts=()):
     A, b = np.array(rows), np.array(goal)
     if not np.isfinite(refs).any():
         return None
+    anchors = np.flatnonzero(np.isfinite(refs))
+    if (step == 5 and 32 <= n <= 512 and shot[0] == shot[-1]
+            and len(anchors) >= 8 and anchors[-1] - anchors[0] >= n // 3
+            and np.max(np.abs(b)) < 1e4):
+        try:
+            return _band_distance(A, b, fixed, np.nanmedian(refs), step)
+        except np.linalg.LinAlgError:
+            pass  # Keep the original least-squares fallback for unstable systems.
     w = np.ones(len(A))
     for _ in range(12):
         x = np.linalg.lstsq(np.r_[A * w[:, None], 1e-4 * unit], np.r_[b * w, np.full(n, 1e-4 * np.nanmedian(refs))], rcond=None)[0]
