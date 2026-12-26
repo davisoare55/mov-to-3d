@@ -294,7 +294,7 @@ def changing_targets(result):
         if "centro" in a and a["tipo"]=="objeto":
             valid=np.isin(times,[int(b[0]) for b in a.get("caixas",[])])
         for row in a["fixo"]:
-            if row.get("forcado") or row.get("ancorado"):
+            if row.get("forcado") or row.get("ancorado") or row.get("textura_fixa"):
                 continue
             ix=np.flatnonzero(valid & (shots[times]==row["tomada"]))
             if len(ix)<15:

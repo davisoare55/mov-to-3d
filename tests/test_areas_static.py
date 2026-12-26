@@ -188,3 +188,20 @@ def test_reproject_after_camera_update():
             a=d["areas"][kind]
             np.testing.assert_allclose(a["mundo"][key],2*local-cam["t"][:,None],atol=1e-9)
             np.testing.assert_array_equal(a[key],local)
+
+
+def test_texture_validates_static_scene_and_rejects_motion():
+    from areas_static import fixed_texture
+    r = scene()
+    w = r["mundo"]
+    C, R, f = (w[k] for k in ("origem_camera", "rotacao_camera", "focal_px"))
+    c = np.array([960., 540.])
+    xyz = np.random.default_rng(22).uniform([-1, -1, 2], [1, 1, 4], (50, 3))
+    q = xyz[:, None] - C
+    tracks = q[..., :2] / q[..., 2:] * 1000 + c
+    args = np.arange(40), C, R, f, c, 4
+    assert fixed_texture(tracks, *args) is not None
+    assert fixed_texture(tracks[:3], *args) is None
+    assert fixed_texture(None, *args) is None
+    tracks[:, 20:, 1] += 80
+    assert fixed_texture(tracks, *args) is None
