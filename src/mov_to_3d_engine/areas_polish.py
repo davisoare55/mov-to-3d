@@ -159,9 +159,19 @@ def audit(d,b,lo,hi):
     cloud=b.get("brief")
     if not cloud or "label" not in cloud:return {"quadros":0}
     m=d["mundo"];samples=[]
+    born = np.asarray(cloud["born"])
+    if not len(born):
+        return {"quadros":0}
+    # Bound the search by the longest possible lifetime, then apply the exact cutoff.
+    life = np.maximum(cloud["life"],1e-6)
+    reach = np.max(life)*np.sqrt(2*np.log(max(1.,float(np.max(cloud["opacity"]))/.05)))+1
+    ordered = np.all(born[1:]>=born[:-1]) and np.isfinite(reach)
     for i in range(lo,hi):
-        dt=i-lo-cloud["born"]
-        good=(cloud["label"]>0)&(cloud["opacity"]*np.exp(-.5*(dt/np.maximum(cloud["life"],1e-6))**2)>.05)
+        t = i-lo
+        left,right = np.searchsorted(born,[t-reach,t+reach]) if ordered else (0,len(born))
+        span = slice(left,right)
+        dt=t-born[span]
+        good=(cloud["label"][span]>0)&(cloud["opacity"][span]*np.exp(-.5*(dt/life[span])**2)>.05)
         if not good.any():continue
         targets=[]
         for a in d["areas"].values():
@@ -177,10 +187,111 @@ def audit(d,b,lo,hi):
         if not len(points):continue
         points[:,2]*=m["focal_px"][i]/d["focal_px"]
         world=points@np.asarray(m["rotacao_camera"][i]).T+m["origem_camera"][i]
-        xyz=cloud["xyz"][good]+cloud["v"][good]*dt[good,None]
+        xyz=cloud["xyz"][span][good]+cloud["v"][span][good]*dt[good,None]
         samples.append(float(np.median(cKDTree(xyz).query(world)[0])))
     if not samples:return {"quadros":0}
     median=float(np.median(samples))
     threshold=median+max(.03,6*1.4826*np.median(np.abs(np.array(samples)-median)))
     return {"quadros":len(samples),"distancia_mediana":median,
             "divergencias":int(np.count_nonzero(np.array(samples)>threshold))}
+
+
+def partial_depth(result):
+    """Recorte encolhe brevemente e volta. Preserve a projeção e a rotação."""
+    m = result["mundo"]
+    for a in result["areas"].values():
+        w = a.get("mundo") or {}
+        if a["tipo"] != "objeto" or "centro" not in w or not len(a.get("caixas", ())):
+            continue
+        size = {int(t): max(x1-x, y1-y) for t,x,y,x1,y1 in a["caixas"]}
+        start, n = int(a.get("inicio", 0)), len(a["estado"])
+        eye = np.asarray(m["origem_camera"][start:start+n], float)
+        dist = norm(np.asarray(w["centro"], float) - eye)
+        factor = np.ones(n)
+        for i in range(1,n-1):
+            t = i + start
+            shot = m["tomada"][t]
+            if shot != m["tomada"][t-1] or shot != m["tomada"][t+1]:
+                continue
+            if any(r["tomada"] == shot and r["estado"] == "fixo" for r in a.get("fixo", [])):
+                continue
+            if any(s in ("ausente", "incerta") for s in a["estado"][i-1:i+2]):
+                continue
+            left, mid, right = dist[i-1:i+2]
+            if not (0 < size.get(t,0) < .75*min(size.get(t-1,0),size.get(t+1,0))):
+                continue
+            if 0 < min(left,right) and max(left,right) < 1.1*min(left,right) and mid > 1.35*max(left,right) and np.isfinite(mid):
+                factor[i] = (left+right)/(2*mid)
+        # Até três recortes parciais entre duas janelas de profundidade estável.
+        for i in range(3, n-5):
+            t = start+i
+            if len(set(m["tomada"][t-3:t+6])) != 1 or np.any(factor[i:i+3] != 1):
+                continue
+            if any(r["tomada"] == m["tomada"][t] and r["estado"] == "fixo" for r in a.get("fixo", [])):
+                continue
+            if any(s != "medida" for s in a["estado"][i-3:i+6]):
+                continue
+            widths = np.array([size.get(j,0) for j in range(t-3,t+6)])
+            ref = np.median(widths[[0,1,2,6,7,8]])
+            if widths.min() <= 0 or max(widths[3],widths[5]) >= .8*ref or widths[4] >= ref:
+                continue
+            left,right = np.median(dist[i-3:i]),np.median(dist[i+3:i+6])
+            if not (0 < min(left,right) and max(left,right) < 1.12*min(left,right)):
+                continue
+            goal = np.linspace(left,right,5)[1:4]
+            ratio = dist[i:i+3]/goal
+            if np.isfinite(ratio).all() and min(ratio[0],ratio[2]) > 1.3 and ratio[1] > 1.05:
+                factor[i:i+3] = 1/ratio
+        if np.any(factor != 1):
+            for key in ("centro","origem"):
+                if key in w:
+                    w[key] = eye + (np.asarray(w[key],float)-eye)*factor[:,None]
+            if "base" in w:
+                w["base"] = np.asarray(w["base"],float)*factor[:,None,None]
+            a["fator_apoio"] = np.asarray(a.get("fator_apoio",np.ones(n)),float)*factor
+
+
+def bridge_mesh(z, shots, states):
+    """Interpolate only short bounded gaps of the same tracked body."""
+    frames = z["linhas"][:, 0].astype(int)
+    missing = []
+    for a, b in zip(frames, frames[1:]):
+        if 1 < b-a <= 4 and shots[a] == shots[b] and all(
+                states[i] == "estimada" for i in range(a+1, b)):
+            missing.extend(range(a+1, b))
+    if not missing:
+        return z, []
+    times = np.sort(np.r_[frames, missing])
+    j = np.searchsorted(frames, missing)
+    w = (missing-frames[j-1])/(frames[j]-frames[j-1])
+    out = dict(z)
+    for key in ("linhas", "malha", "juntas", "pose", "origin"):
+        x = z[key]
+        y = x[np.searchsorted(frames, times)]
+        blend = w.reshape((-1,)+(1,)*(x.ndim-1))
+        y[np.searchsorted(times, missing)] = x[j-1]*(1-blend)+x[j]*blend
+        out[key] = y
+    for t, l, weight in zip(missing, j, w):
+        a, b = (R.from_quat(z["pose"][i,:,3:7]) for i in (l-1,l))
+        out["pose"][np.searchsorted(times,t),:,3:7] = (a*R.from_rotvec(weight*(a.inv()*b).as_rotvec())).as_quat()
+        # Keep the same translation for skin, joints and rig. Only use
+        # velocities measured on consecutive frames within this shot.
+        if l < 2 or l+1 >= len(frames):
+            continue
+        left, right = frames[l-1:l+1]
+        if (frames[l-2] != left-1 or frames[l+1] != right+1
+                or shots[left-1] != shots[right+1]):
+            continue
+        joints = z["juntas"]
+        v0 = joints[l-1]-joints[l-2]
+        v1 = joints[l+1]-joints[l]
+        chord = (joints[l]-joints[l-1])/(right-left)
+        duration = right-left
+        # One-sided differences live half a frame beyond each endpoint.
+        delta = duration**2/(duration+1)*weight*(1-weight)*np.median(
+            (1-weight)*(v0-chord)-weight*(v1-chord),axis=0)
+        limit = .04*np.ptp(z["malha"][l-1,:,1])
+        if np.isfinite(delta).all() and np.linalg.norm(delta) <= limit:
+            for key in ("malha","juntas","origin"):
+                out[key][np.searchsorted(times,t)] += delta
+    return out, missing

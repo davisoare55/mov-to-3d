@@ -110,22 +110,35 @@ def sculpt(video, result, cam, keys, depth, masks, cache, log=print):
     """Troca o relevo de cada pessoa pelo da malha; a distância média dela não muda. Diz quantas entraram."""
     scale = result["tamanho"][0] / cam.w
     at = owner(result, keys, masks, scale)
-    rows, parts = [], []
+    rows, parts, ready = [], [], []
+    mesh = result.get("_mesh", {})
     for i, t in enumerate(keys):
         for m in people(masks[i]):
+            if int(t) in mesh and i in at and (m & at[i][0]).any():
+                V, faces = mesh[int(t)]
+                surface = relief(V, faces, float(cam.f[t]), cam.c, cam.w, cam.h)
+                valid = np.isfinite(surface)
+                if (valid & m).sum() >= MATCH * (valid | m).sum():
+                    ready.append((i,m,V,surface))
+                    continue
             y, x = np.nonzero(m)
             pad = .04 * max(np.ptp(x), np.ptp(y))
             box = np.array([x.min() - pad, y.min() - pad, x.max() + 1 + pad, y.max() + 1 + pad]) * scale
             rows.append([int(t), *box, float(cam.f[t]) * scale])
             parts.append((i, m))
-    got = bodies(video, result["primeiro_quadro"], rows, cache, log)
-    if got is None:
+    reused = len(ready)
+    got = bodies(video, result["primeiro_quadro"], rows, cache, log) if rows else None
+    if got is None and not ready:
         return stand(result, keys, depth, masks, scale), dict(pessoas=len(rows), com_malha=0)
     order = sorted(range(len(rows)), key=lambda k: [round(float(v), 1) for v in rows[k]])
     depth, fits = depth.copy(), []
-    for k, V in zip(order, got[1]):
+    if got is None and rows:
+        depth = stand(result, keys, depth, masks, scale)
+    for k, V in zip(order, got[1] if got is not None else []):
         i, m = parts[k]
         z = relief(V, got[3], float(cam.f[keys[i]]), cam.c, cam.w, cam.h)
+        ready.append((i,m,V,z))
+    for i,m,V,z in ready:
         on = np.isfinite(z)
         fits.append((on & m).sum() / max(1, (on | m).sum()))
         mine = at.get(i, (None,))[0]
@@ -144,7 +157,19 @@ def sculpt(video, result, cam, keys, depth, masks, cache, log=print):
         depth[i][rim] = np.where(both, z, table[near])[rim]
     fits = np.array(fits)
     log(f"Relevo do corpo: {(fits >= MATCH).sum()} de {len(fits)} pessoas, encaixe mediano {np.median(fits):.2f}")
-    return depth, dict(pessoas=len(fits), com_malha=int((fits >= MATCH).sum()), encaixe=round(float(np.median(fits)), 3))
+    return depth, dict(reutilizadas=reused, pessoas=len(fits), com_malha=int((fits >= MATCH).sum()), encaixe=round(float(np.median(fits)), 3))
+
+
+def visible_boxes(p, visible, size):
+    """Juntas extrapoladas fora da imagem não definem a escala do recorte."""
+    wh = np.asarray(size, float)
+    ok = np.isfinite(p).all(2) & (p >= 0).all(2) & (p < wh).all(2)
+    if visible is not None:
+        ok &= np.asarray(visible, bool)
+    low = np.where(ok[..., None], p, np.inf).min(1)
+    high = np.where(ok[..., None], p, -np.inf).max(1)
+    valid = (ok.sum(1) >= 5) & ((high-low) > 4).all(1)
+    return np.column_stack((low, high)), valid
 
 
 def capture_body(result, video, output, cache, data=None, found=None):
@@ -152,9 +177,14 @@ def capture_body(result, video, output, cache, data=None, found=None):
     body=result["areas"].get("Corpo")
     if not body:return
     p=np.asarray(body["pontos2d"],float)
-    valid=np.isin(body["estado"],["medida","estimada"]) & np.isfinite(p).all((1,2))
+    if "tamanho" in result:
+        boxes, valid = visible_boxes(p, body.get("visivel"), result["tamanho"])
+    else:
+        boxes = np.column_stack((p.min(1), p.max(1)))
+        valid = np.isfinite(boxes).all(1)
+    valid &= np.isin(body["estado"],["medida","estimada"])
     if not valid.any():return
-    boxes=np.column_stack((p.min(1),p.max(1)))
+    boxes[~valid] = 0.
     height=boxes[:,3]-boxes[:,1]
     boxes+=height[:,None]*np.array([-.025,-.1,.025,.025])
     for j in range(4):
@@ -182,8 +212,22 @@ def capture_body(result, video, output, cache, data=None, found=None):
             z,result["polimento"]["corpo"]=polish(z,video,result["primeiro_quadro"],result["mundo"]["tomada"])
         except (ValueError,np.linalg.LinAlgError,cv2.error) as error:
             print(f"Corpo: ajuste conjunto ignorado ({error})")
+        from areas_polish import bridge_mesh
+        z, result["polimento"]["oclusoes"] = bridge_mesh(z, result["mundo"]["tomada"], body["estado"])
         from areas_unite import unite
         z=unite(result,z)
+        from areas_align import sole_reference
+        sole_reference(result,z)
+        vis = np.asarray(body.get("visivel"), bool)
+        if vis.shape == p.shape[:2] and p.shape[1] >= 27 and "tamanho" in result:
+            frames = z["linhas"][:, 0].astype(int)
+            i = frames - int(body.get("inicio", 0))
+            if np.all((i >= 0) & (i < len(p))):
+                knees = p[i, 25:27]
+                visible = vis[i, 25:27].all(1) & ((knees > 0) & (knees < result["tamanho"])).all((1, 2))
+                state = knee_support(z, result["mundo"]["tomada"], visible)
+                body["apoio_joelho"] = dict(quadros=frames.tolist(), estimativa=state.tolist(),
+                    legenda=["-1 incerto", "0 sem indicacao", "1 provavel"])
     dest=Path(output).with_suffix(".mhr.npz")
     with tempfile.NamedTemporaryFile(dir=dest.parent,suffix=".npz") as tmp:
         np.savez(tmp,**z)
@@ -192,4 +236,45 @@ def capture_body(result, video, output, cache, data=None, found=None):
             import shutil
             tmp.seek(0)
             shutil.copyfileobj(tmp,out)
-    body["mhr"]=dict(arquivo=dest.name,quadros=len(rows),articulacoes=127,rotacao="xyzw global MHR",estado="estimada")
+    import hashlib
+    with dest.open("rb") as stream:
+        checksum = hashlib.sha256()
+        for buf in iter(lambda: stream.read(1048576), b""):
+            checksum.update(buf)
+    body["mhr"]=dict(sha256=checksum.hexdigest(),arquivo=dest.name,quadros=len(z["malha"]),articulacoes=127,rotacao="xyzw global MHR",estado="estimada")
+
+
+def knee_support(z, shots, visible):
+    """Hipótese por linha MHR. -1 desconhecido, 0 sem indicação, 1 apoio provável."""
+    from scipy.ndimage import median_filter
+    frames = np.asarray(z["linhas"])[:, 0].astype(int)
+    joints = np.asarray(z["juntas"])
+    mesh = np.asarray(z["malha"])
+    status = np.full(len(frames), -1, np.int8)
+    if (len(frames) < 5 or joints.ndim != 3 or joints.shape[1] < 15
+            or not mesh.shape[1] or np.shape(visible) != frames.shape
+            or np.any(frames < 0) or np.any(frames >= len(shots))):
+        return status
+    legs = joints[:, 9:15]
+    floor = mesh[:, :, 1].max(1)
+    good = np.isfinite(legs).all((1, 2)) & np.isfinite(floor)
+    split = (np.diff(frames) != 1) | (np.diff(np.asarray(shots)[frames]) != 0)
+    split |= ~good[1:] | ~good[:-1]
+    for ix in np.split(np.arange(len(frames)), np.flatnonzero(split) + 1):
+        if len(ix) < 5:
+            continue
+        x = legs[ix]
+        length = np.median(np.linalg.norm(x[:, :2] - x[:, 2:4], axis=2))
+        if length <= 1e-6:
+            continue
+        knee = floor[ix, None] - x[:, 2:4, 1]
+        hip = floor[ix] - x[:, :2, 1].mean(1)
+        low = knee.min(1)
+        candidate = (low < .75 * length) & (np.ptp(knee, 1) > .3 * length)
+        status[ix] = 0
+        if candidate.any():
+            near = candidate & (low < .16 * length)
+            near &= hip < np.median(hip[candidate]) + .15 * length
+            status[ix] = median_filter(near.astype(np.int8), 5)
+    status[~np.asarray(visible, bool)] = -1
+    return status

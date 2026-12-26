@@ -31,6 +31,29 @@ def segment(d, lo, hi):
         q=[j for j,t in enumerate(far["quadros"]) if lo<=t<hi]
         out["pessoa"]=dict(quadros=[far["quadros"][j]-lo for j in q],meio=[far["meio"][j] for j in q],frente=[far["frente"][j] for j in q],
                            pontos2d=[[[np.nan if v is None else v for v in p] for p in row] for row in body["pontos2d"][lo:hi]])
+    elif "pontos3d" in body.get("mundo", {}) and "pontos2d" in body:
+        # Sem malha, use a profundidade do esqueleto só na pessoa identificada.
+        track = dict(quadros=[], meio=[], frente=[], pontos2d=[[] for _ in range(hi-lo)])
+        for t in range(lo, hi):
+            j = t - int(body.get("inicio", 0))
+            if not 0 <= j < len(body["estado"]) or body["estado"][j] != "medida":
+                continue
+            uv = np.asarray(body["pontos2d"][j], float)
+            xyz = np.asarray(body["mundo"]["pontos3d"][j], float)
+            if uv.ndim != 2 or xyz.shape != (len(uv), 3):
+                continue
+            z = (xyz - d["mundo"]["origem_camera"][t]) @ np.asarray(d["mundo"]["rotacao_camera"][t])[:, 2]
+            ok = np.isfinite(uv).all(1) & np.isfinite(z) & (z > 0)
+            if "visivel" in body:
+                ok &= np.asarray(body["visivel"][j], bool)
+            if ok.sum() < 8:
+                continue
+            track["pontos2d"][t-lo] = uv[ok]
+            track["quadros"].append(t-lo)
+            track["meio"].append(float(np.median(z[ok])))
+            track["frente"].append(float(np.quantile(z[ok], .25)))
+        if track["quadros"]:
+            out["pessoa"] = track
     return out
 
 
@@ -90,6 +113,38 @@ def outlined(d, cache):
     return out
 
 
+def linked_mesh(source,d):
+    import zipfile
+    path = Path(source).with_suffix(".mhr.npz")
+    meta = d["areas"].get("Corpo",{}).get("mhr") or {}
+    if not meta.get("sha256") or path.is_symlink() or meta.get("arquivo") != path.name:
+        return {}
+    try:
+        with path.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_size > 320000000:
+                return {}
+            h = hashlib.sha256()
+            for buf in iter(lambda:stream.read(1048576),b""):
+                h.update(buf)
+            if h.hexdigest()!=meta["sha256"]:
+                return {}
+            stream.seek(0)
+            with zipfile.ZipFile(stream) as archive:
+                if sum(x.file_size for x in archive.infolist())>320000000:
+                    return {}
+            stream.seek(0)
+            with np.load(stream,allow_pickle=False) as a:
+                frames,V,F = a["linhas"][:,0],a["malha"],a["faces"]
+        if (V.ndim!=3 or V.shape[2]!=3 or len(V)!=len(frames) or len(V)>d["quadros"]
+            or F.ndim!=2 or F.shape[1]!=3 or len(F)>50000 or F.dtype.kind not in "iu"
+            or F.min()<0 or F.max()>=V.shape[1] or not np.isfinite(V).all()
+            or not np.isfinite(frames).all()):
+            return {}
+        return {int(t):(v,F) for t,v in zip(frames,V)}
+    except (OSError,ValueError,TypeError,IndexError,KeyError,EOFError,zipfile.BadZipFile):
+        return {}
+
+
 def export(video,source,dest,cache,measure=0,light=False):
     raw=Path(source).read_bytes()
     d=json.loads(raw)
@@ -99,6 +154,7 @@ def export(video,source,dest,cache,measure=0,light=False):
     shots=np.asarray(d["mundo"]["tomada"])
     if len(shots)!=n:
         raise ValueError("Número de quadros incompatível")
+    mesh={} if measure or light else linked_mesh(source,d)
     masks=outlined(d,cache)
     edges=[0,*(np.flatnonzero(np.diff(shots))+1).tolist(),n]
     header=b"TA4D0002"+hashlib.sha256(raw).digest()+struct.pack("<I",n)
@@ -117,6 +173,11 @@ def export(video,source,dest,cache,measure=0,light=False):
                     report.append(dict(inicio=lo,fim=hi,motivo="menos de três quadros"))
                     continue
                 part=segment(d,lo,hi)
+                if not measure and not light and "polimento" in d:
+                    from areas_consensus import anchors
+                    part["_anchors"]=anchors(d,lo,hi)
+                if mesh:
+                    part["_mesh"]={t-lo:v for t,v in mesh.items() if lo<=t<hi}
                 last=[-1]
                 def tick(x):
                     done=int(100*(lo+(hi-lo)*x)/n)
@@ -145,7 +206,7 @@ def export(video,source,dest,cache,measure=0,light=False):
             checks=[row.get("apoio_4d",{}) for row in report]
             audit_result=dict(comparados=sum(row.get("quadros",0) for row in checks),
                               divergencias=sum(row.get("divergencias",0) for row in checks),
-                              ajustes=len(d["polimento"]["correcoes"])+len(d["polimento"].get("malha",[])))
+                              ajustes=len(d["polimento"].get("correcoes",[]))+len(d["polimento"].get("malha",[])))
             note=Path(tmp)/"audit"
             note.write_text(json.dumps(audit_result))
             os.replace(note,str(dest)+".audit.json")

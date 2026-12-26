@@ -645,6 +645,23 @@ def solve_hand(D, lens, a, inside):
                 trocas_corrigidas=changed)
 
 
+
+def bridge_object(points, seen, way, shots):
+    """Match both ends of an occlusion relative to the visible object's motion."""
+    out = points.copy()
+    for shot in np.unique(shots):
+        t = np.flatnonzero(shots == shot)
+        f = t[seen[t]]
+        if not len(f):
+            out[t] = 0
+            continue
+        gap = t[~seen[t]]
+        for axis in range(3):
+            out[gap, axis] = way[gap, axis] + np.interp(
+                gap, f, points[f, axis] - way[f, axis])
+    return out
+
+
 def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12):
     """Rotação e zoom da câmera pelo cenário. Sem inventar deslocamento.
 
@@ -660,21 +677,37 @@ def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12):
         return None
     r, z = np.zeros((n, 3)), np.zeros(n)
 
+    steps = np.zeros(n)
     # Encadeia uma semente por quadros vizinhos, depois ajusta todos juntos.
     if start is not None:
         r, z = np.stack([rvec(a) for a in start[0]]), np.log(start[1])
-    for i in range(1, n) if start is None else ():
+    for i in range(1, n):
+        if start is not None and abs(z[i]-z[i-1]) < .09:
+            continue
         c = seen[:, i] & seen[:, i - 1]
         if c.sum() < 8:
-            r[i], z[i] = r[i - 1], z[i - 1]
+            if start is None:
+                r[i], z[i] = r[i - 1], z[i - 1]
             continue
         A, inl = cv2.estimateAffinePartial2D(O[c, i - 1], O[c, i], ransacReprojThreshold=1.5)
         if A is None or not np.isfinite(A).all() or np.hypot(A[0, 0], A[1, 0]) < 1e-6:
-            r[i], z[i] = r[i - 1], z[i - 1]
+            if start is None:
+                r[i], z[i] = r[i - 1], z[i - 1]
             continue
         ctr = A @ np.r_[lens.c, 1] - lens.c
+        # Preserve only well-supported, centred scale jumps in the temporal prior.
+        jump = np.log(np.hypot(A[0, 0], A[1, 0]))
+        if (.11 < abs(jump) < .92 and i not in lens.cuts and inl is not None
+                and inl.sum() >= 20 and inl.mean() >= .85
+                and np.linalg.norm(ctr) < .03 * min(lens.c) and abs(A[1, 0]) < .02):
+            support = O[c, i-1][inl.ravel().astype(bool)]
+            if np.all(np.ptp(support, axis=0) > .65 * lens.c):
+                steps[i] = jump
+        if start is not None:
+            continue
         r[i] = r[i - 1] + [-ctr[1] / lens.f, ctr[0] / lens.f, np.arctan2(A[1, 0], A[0, 0])]
         z[i] = z[i - 1] + np.log(np.hypot(A[0, 0], A[1, 0]))
+    steps = np.cumsum(steps)
     sig = np.r_[[np.radians(ease[0])] * 3, ease[1]]
     # Só as observações presentes entram no ajuste. Em tomadas com cortes,
     # a grande maioria da matriz ponto x tempo é vazia.
@@ -710,7 +743,7 @@ def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12):
             g[:, a] = np.bincount(t, w*(gu[a]*e[:, 0]+gv[a]*e[:, 1]), minlength=n)
             for b in range(a, 4):
                 H[:, a, b] = H[:, b, a] = np.bincount(t, w*(gu[a]*gu[b]+gv[a]*gv[b]), minlength=n)
-        x = np.c_[r, z]
+        x = np.c_[r, z - steps]
         dx = solve_time(H, g, x, sig, lens.cuts)
         r, z = r + dx[:, :3], z + dx[:, 3]
     d = np.full(seen.shape, np.nan)
@@ -1434,6 +1467,54 @@ def relens(camera, ratio, cuts=()):
     return dict(camera, zoom=zoom)
 
 
+def conflicting_zoom(walk, spin, blind, frames):
+    """Evita inventar avanço durante uma lacuna longa de paralaxe."""
+    missing = np.asarray(walk["estado"])[frames] == "estimada"
+    edges = np.flatnonzero(np.diff(np.r_[False, missing, False]))
+    for lo, hi in edges.reshape(-1, 2):
+        if hi-lo < 12 or lo < 3 or hi+3 > len(frames):
+            continue
+        def change(camera):
+            z = np.asarray(camera["zoom"])[frames]
+            return np.log(np.median(z[hi:hi+3])/np.median(z[lo-3:lo]))
+        a, b, c = map(change, (walk, spin, blind))
+        # O giro deve indicar zoom forte também sem as observações reservadas.
+        if abs(b) > np.log(1.6) and abs(c-b) < .22 and a*np.sign(b) < -np.log(1.15):
+            return True
+    return False
+
+
+def refine_zoom_background(D, lens, spin, blind, hold):
+    """Uma segunda passagem, aceita só com ganho nos pontos reservados."""
+    def fit(camera, reserved):
+        tracks = D["tracks"].copy()
+        k = D["cls"] == FUNDO
+        # Preserve trilhas sem dois apoios para não perder a amostra reservada.
+        supported = (camera["d"] <= 8).sum(1, keepdims=True) >= 2
+        reject = (camera["d"] > 8) & supported
+        tracks[k] = np.where(reject[..., None], np.nan, tracks[k])
+        return solve_camera(dict(D, tracks=tracks), lens, reserved,
+                            start=(camera["R"], camera["zoom"]), ease=(.045, .0015), rounds=10)
+
+    trial = fit(blind, hold)
+    if trial is None:
+        return spin
+    before, after = blind["guardado"], trial["guardado"]
+    good = np.isfinite(before)
+    if good.sum() < 50 or not np.isfinite(after[good]).all():
+        return spin
+    if (np.median(after[good]) >= .95*np.median(before[good]) or
+            np.percentile(after[good], 80) > np.percentile(before[good], 80)):
+        return spin
+    candidate = fit(spin, None)
+    if candidate is None or candidate["estado"].count("medida") <= spin["estado"].count("medida"):
+        return spin
+    if np.max(np.abs(np.log(candidate["zoom"]/spin["zoom"]))) > .1:
+        return spin
+    candidate["validacao_zoom_px"] = [float(np.median(e[good])) for e in (before, after)]
+    return candidate
+
+
 def choose_camera(D, lens, depth, start=None):
     """Gira ou anda? Decide em cada tomada, por medições que nenhuma das duas contas viu.
 
@@ -1470,6 +1551,11 @@ def choose_camera(D, lens, depth, start=None):
         u = q & (of == s)
         fr = np.where(g == s)[0]
         moves = u.sum() >= 30 and score(a[u]) <= .85 * score(b[u])
+        conflict = moves and np.median(b[u]) < 1.5 and conflicting_zoom(walk, spin, blind, fr)
+        if conflict:
+            moves = False
+            if len(fr) == n:
+                spin = refine_zoom_background(D, lens, spin, blind, hold)
         go[fr] = moves
         test = {"gira": round(float(np.median(b[u])), 3), "anda": round(float(np.median(a[u])), 3)} if u.any() else {}
         # Uma melhora relativa também acontece em água ou multidão.
@@ -1478,6 +1564,8 @@ def choose_camera(D, lens, depth, start=None):
         support = float(np.mean(errors < 2.5)) if errors.size else 0.
         alert = ("amostra insuficiente" if errors.size < 30 else
                  "fundo inconsistente ou móvel" if support < .75 else None)
+        if conflict:
+            alert = "zoom divergente sem apoio contínuo do fundo, deslocamento não confirmado"
         takes.append(dict(quadros=[int(fr[0]), int(fr[-1])], movimento="anda" if moves else "gira",
                           teste_px=test, pontos_teste=int(errors.size), apoio=round(support, 3), ressalva=alert,
                           **(dict(fundo_movel=round(dropped, 3)) if moves and kept else {})))
@@ -1782,9 +1870,7 @@ def solve_object(D, lens, group, depth, face=None, camera=None):
                 step[i] = np.median(P3[ok[both], i] - P3[ok[both], i - 1], 0)
         way = np.cumsum(step, 0)
         for p in ok:
-            f = np.where(seen[p])[0]
-            near = f[np.argmin(abs(np.arange(n)[:, None] - f[None]), 1)]
-            P3[p] = P3[p, near] + way - way[near]
+            P3[p] = bridge_object(P3[p], seen[p], way, lens.shots(n))
         result = dict(base, tipo="objeto", movimento="organico", pontos_vivos=P3[ok].transpose(1, 0, 2),
                       visivel=seen[ok].T.astype(int), estado=lens.absent(["medida" if v >= 5 else "estimada" for v in per], found))
     return result

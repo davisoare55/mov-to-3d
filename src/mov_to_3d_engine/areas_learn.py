@@ -294,6 +294,12 @@ class Learner:
         goal = self.real[t].float() / 255
         image, cover = draw(self.view, t, *self.scene.at(t))
         loss = .8 * (image - goal).abs().mean() + .2 * dssim(image, goal) + .02 * (1 - cover).mean() + self.steady(t)
+        if hasattr(self,"anchors"):
+            ref = self.anchors[t]
+            R,C = self.view.pose(t)
+            q = (ref[:,:3]-C)@R
+            drift = q[:,:2]/q[:,2:].clamp_min(.02)*self.view.f[t]+self.view.c-ref[:,3:5]
+            loss = loss + .002*((torch.sqrt(1+drift.square().sum(1))-1)*ref[:,5]).mean()
         self.opt.zero_grad(set_to_none=True)
         self.eye.zero_grad(set_to_none=True)
         loss.backward()

@@ -112,7 +112,10 @@ class Edges:
         z = self.zoom[frames][:, None, None]
         p = ((uv - self.lens.c) * z + self.lens.c + .5) * self.scale - .5
         ok = (p > 3).all(-1) & (p < np.array(self.size) - 4).all(-1)
-        A = self.A[frames][:, None]
+        A = self.A[frames][:, None].copy()
+        valid = A[..., 2] > 0
+        ok &= valid
+        A[..., 2] = np.where(valid, A[..., 2], 1.)
         g = (p + .5 - A[..., :2]) / A[..., 2:] - .5
         ok &= (g > 0).all(-1) & (g < SIDE - 1.01).all(-1)
         g = np.clip(np.nan_to_num(g), 0, SIDE - 1.01)

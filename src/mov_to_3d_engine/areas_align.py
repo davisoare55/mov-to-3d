@@ -647,3 +647,61 @@ def camera_distance(result):
     for e in result.get("alvos", []):
         if "xyz" in e:
             e["distancia_camera"] = row(e["xyz"], e["estados"])
+
+
+def sole_reference(result, z):
+    """Estimate one level per shot from visible soles. Never override a solved floor."""
+    w = result["mundo"]
+    body = result["areas"]["Corpo"]
+    vis = np.asarray(body.get("visivel"), bool)
+    if vis.ndim != 2 or vis.shape[1] < 33:
+        return
+    p = np.asarray(body["pontos2d"])
+    for row in w.get("alinhamento") or []:
+        if row.get("estado") != "horizonte" or row.get("rotacao") is None:
+            continue
+        down = np.asarray(row["rotacao"])[1]
+        origin = np.asarray(row["origem"])
+        samples = []
+        for j, t in enumerate(z["linhas"][:,0].astype(int)):
+            i = t-int(body.get("inicio",0))
+            if w["tomada"][t] != row["tomada"] or not 0 <= i < len(vis):
+                continue
+            feet = p[i,27:33]
+            if not vis[i,27:33].all() or not ((feet>0)&(feet<result["tamanho"])).all():
+                continue
+            v = z["malha"][j]
+            axis = np.asarray(w["rotacao_camera"][t]).T @ down
+            h = v @ axis
+            samples.append((t, np.quantile(h,.999)+(np.asarray(w["origem_camera"][t])-origin)@down, np.ptp(h)))
+        if len(samples)<12:
+            continue
+        t,y,height = np.array(samples).T
+        stable = (np.diff(t)==1)&(abs(np.diff(y))<.012*np.median(height))
+        if stable.sum()<10:
+            continue
+        levels = y[1:][stable]
+        delta = np.median(levels)
+        if np.percentile(abs(levels-delta),90) > .035*np.median(height) or abs(delta) > .25*np.median(height):
+            continue
+        row["origem"] = (origin+delta*down).tolist()
+        row.setdefault("apoio",{}).update(solas=int(len(levels)), ajuste_solas=float(delta))
+        row["aviso"] = "Altura estimada pelas solas visíveis. Contato fora do quadro é incerto."
+
+
+def supported_motion(vertices, down, contact):
+    """Local body-space support hypothesis. Only for explicitly grounded intervals.
+
+    Returns a translation for every joint and vertex, independent of the
+    camera solve. Leave airborne or unknown samples untouched.
+    """
+    axis = np.asarray(down, float)
+    if axis.shape != (3,) or not np.isclose(np.linalg.norm(axis),1):
+        raise ValueError("Direção vertical inválida")
+    active = np.asarray(contact, bool)
+    if active.shape != (len(vertices),):
+        raise ValueError("Contato incompatível com a sequência")
+    height = np.max(np.asarray(vertices) @ axis, axis=1)
+    if not np.isfinite(height[active]).all():
+        raise ValueError("Malha inválida no intervalo de apoio")
+    return -np.where(active, height, 0)[:,None] * axis
