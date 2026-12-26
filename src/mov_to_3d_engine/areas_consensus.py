@@ -62,13 +62,27 @@ def refine(result, z, trunk):
                     obs[i] = pos[2]
         if np.isfinite(obs).sum() >= 5:
             signals.append(obs)
+    depth = np.median(z["malha"][:,:,2],axis=1).astype(float)
+    good &= np.isfinite(depth) & (depth>.1)
     shift = np.zeros_like(ref)
     split = (np.diff(times)!=1)|(np.diff(shots[times])!=0)|~good[1:]|~good[:-1]
-    for ix in np.split(np.arange(len(times)), np.flatnonzero(split)+1):
+    intervals = np.split(np.arange(len(times)), np.flatnonzero(split)+1)
+    for ix in intervals:
         if len(ix)<5:
             continue
-        multiplier = consensus(ref[ix,2], [s[ix] for s in signals], [1.]+[.15]*(len(signals)-1))
-        shift[ix] = ref[ix]*(multiplier[:,None]-1)
+        # As mãos podem avançar em relação ao torso. Só corroboram o
+        # componente rápido, sem converter essa diferença em translação.
+        from scipy.ndimage import gaussian_filter1d
+        evidence = []
+        for obs in signals:
+            r = obs[ix]-depth[ix]
+            ok = np.isfinite(r)
+            if ok.sum()<5:
+                continue
+            trend = gaussian_filter1d(np.interp(ix,ix[ok],r[ok]),2)
+            evidence.append(depth[ix]+np.clip(r-trend,-.002*depth[ix],.002*depth[ix]))
+        multiplier = consensus(depth[ix], evidence, [.25]*len(evidence))
+        shift[ix] = ref[ix]*((depth[ix]/ref[ix,2])*(multiplier-1))[:,None]
     # Limitar a translação sem alternar entre correção completa e zero.
     after = joints+shift[:,None]
     with np.errstate(divide="ignore",invalid="ignore"):
@@ -77,6 +91,14 @@ def refine(result, z, trunk):
     shift[~np.isfinite(px)|(after[:,:,2].min(1)<=0)] = 0
     valid = np.isfinite(px) & (after[:,:,2].min(1) > 0)
     shift[valid] *= np.minimum(1.,1.95/np.maximum(px[valid],1e-9))[:,None]
+    for ix in intervals:
+        if len(ix)<5:
+            continue
+        before = depth[ix]
+        after = before+shift[ix,2]
+        if (np.ptp(after)>np.ptp(before)+1e-6 or
+            np.linalg.norm(np.diff(after,2))>=np.linalg.norm(np.diff(before,2))):
+            shift[ix] = 0
     result.setdefault("polimento",{})["consenso"] = dict(quadros=int(np.count_nonzero(shift[:,2])),fontes=len(signals)+1)
     for key in ("malha","juntas","origin"):
         z[key] += shift if z[key].ndim==2 else shift[:,None]
