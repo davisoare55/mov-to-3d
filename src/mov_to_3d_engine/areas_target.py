@@ -441,11 +441,15 @@ def trails(grays, m, scale):
     _done, live, ids, seed = [], np.zeros((0, 2), np.float32), np.zeros(0, int), []
     rows, last = [], None
     for f in range(n):
-        if not m[f].any():
+        mask = m[f].view(np.uint8) if m[f].dtype == np.bool_ else np.ascontiguousarray(m[f], dtype=np.uint8)
+        x, y, a, b = cv2.boundingRect(mask)
+        if not a:
             live, ids, last = live[:0], ids[:0], None
             continue
-        x, y, a, b = cv2.boundingRect(m[f].astype(np.uint8))
-        small = cv2.erode(m[f].astype(np.uint8), np.ones((3, 3)))
+        # Include one pixel around the mask to keep image-border erosion identical.
+        left, top = max(0, x-1), max(0, y-1)
+        small = cv2.erode(mask[top:y+b+1, left:x+a+1], None)
+        small = small[y-top:y-top+b, x-left:x-left+a]
         if last is not None and len(live):
             # Conta só no pedaço que contém o alvo nos dois quadros.
             x0, y0, x1, y1 = last
@@ -459,18 +463,21 @@ def trails(grays, m, scale):
             good = (ok.ravel() > 0) & (back.ravel() > 0) & (np.linalg.norm(r - p, axis=1) < .8)
             q = q + np.float32([u0, v0])
             i = np.clip(np.nan_to_num(q), 0, [w - 1, h - 1]).astype(int)
-            good &= (q > 1).all(1) & (q < [w - 2, h - 2]).all(1) & (small[i[:, 1], i[:, 0]] > 0)
+            u, v = i[:, 0]-x, i[:, 1]-y
+            inside = (u >= 0) & (v >= 0) & (u < a) & (v < b)
+            inside[inside] = small[v[inside], u[inside]] > 0
+            good &= (q > 1).all(1) & (q < [w - 2, h - 2]).all(1) & inside
             live, ids = q[good], ids[good]
         last = (x, y, x + a, y + b)
         if f % PLANT == 0 or len(live) < 25:
             area = small.copy()
             gap = max(3., np.sqrt(small.sum() / (1.6 * POINTS)))
             for p in live.astype(int):
-                cv2.circle(area, tuple(map(int, p)), int(gap), 0, -1)
+                cv2.circle(area, (int(p[0])-x, int(p[1])-y), int(gap), 0, -1)
             want = POINTS - len(live)
             if want > 0 and area.any():
                 cut = np.s_[y:y+b, x:x+a]
-                new = cv2.goodFeaturesToTrack(grays[f][cut], want, .004, gap, mask=area[cut], blockSize=5)
+                new = cv2.goodFeaturesToTrack(grays[f][cut], want, .004, gap, mask=area, blockSize=5)
                 if new is not None:
                     new = new[:, 0] + np.float32([x, y])
                     ids = np.r_[ids, np.arange(len(seed), len(seed) + len(new))]

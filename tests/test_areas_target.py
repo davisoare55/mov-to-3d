@@ -105,3 +105,18 @@ def test_same_thing_tracked_twice_counts_once():
     mao, braco, outra, lata = row(hand, 3), row(arm, 0), row(other, 1), row(hand.copy(), 2, "can")
     got = T.distinct([braco, mao, outra, lata], log=lambda s: None)
     assert [any(r is g for g in got) for r in (mao, braco, outra, lata)] == [True, False, True, True]
+
+
+def test_trails_keep_border_coordinates_and_reset_after_absence():
+    gray = np.random.default_rng(8).integers(0, 256, (100, 140), dtype=np.uint8)
+    masks = np.zeros((15, 100, 140), bool)
+    masks[:7, :50, :60] = True
+    masks[8:, 50:, 80:] = True
+    points, seeds = T.trails([gray]*15, masks, 1)
+    assert set(seeds) >= {0, 8}
+    assert np.isnan(points[:, 7]).all()
+    assert np.nanmax(points[:, :7, 0]) < 60
+    assert np.nanmin(points[:, 8:, 0]) >= 80
+    other, starts = T.trails([gray]*15, masks.astype(np.uint8), 1)
+    np.testing.assert_array_equal(points, other)
+    np.testing.assert_array_equal(seeds, starts)
