@@ -1056,6 +1056,8 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=()):
     name, tem, sizes, O, seed = (row[k] for k in ("nome", "tem", "medidas", "trilhas", "plantio"))
     n = len(tem)
     base = dict(tipo="objeto", nome=name, caixas=np.c_[np.flatnonzero(tem), sizes[tem, 3:]], conferencia=row["conferencia"], recorte=row["recorte"])
+    if row.get("linhas_tela"):
+        base["linhas_tela"] = row["linhas_tela"]
     if name in HEADS:
         fits = [h for h in (solve_head(lens, f, O, seed, tem, sizes, row.get("zoom"), row.get("corpo"), row.get("altura")) for f in faces) if h]
         if fits:
@@ -1196,6 +1198,10 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
             r["trilhas"], back, lost = again(grays, r["m"], r["trilhas"], scale, cuts)
             if back:
                 log(f"{r['nome']}: sumiu e voltou {lost} vez(es), {back} religada(s) pela estampa")
+        if r["nome"] in ("cell phone", "phone", "smartphone"):
+            from screen_edges import phone_evidence
+            r["linhas_tela"] = [[i, *line] for i, gray in enumerate(grays)
+                                if (line := phone_evidence(gray, r["m"][i], scale)) is not None]
         r["medidas"] = shape_of(r["m"], scale)
         r["escala"], r["maos"] = scale, hands
         if r["nome"] in ROUND or r["nome"] in HANDS:        # a estampa ou a pele é lida de novo na solução
