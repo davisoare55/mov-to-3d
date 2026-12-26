@@ -192,6 +192,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         ground[2].early.ask(np.searchsorted(lens.cuts, np.arange(n), "right"), np.asarray(out["Camera"].get("zoom", np.ones(n)), float) * lens.f)
     # Lente que aproxima: as poses saem de uma imagem sem zoom e depois voltam ao contrato.
     import areas_zoom as Z
+    raw_rows = dense[0] if dense else ()
     seen, _seen_depth, zoom = data, depth, None
     if Z.moves(out.get("Camera")):
         zoom = np.asarray(out["Camera"]["zoom"], float)
@@ -239,6 +240,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
                     out[f"Corpo_{i}"] = other
     if depth and "Camera" in out:
         out["Cenario"] = S.solve_scene(background, lens, out["Camera"], depth)
+    object_tracks = {}
     firmed = {}
     if dense:
         from areas_hand import NAMES as HANDS
@@ -250,6 +252,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             name = row["nome"]
             count[name] = count.get(name, 0) + 1
             plan.append((f"{name.replace(' ', '_').capitalize()}_{count[name]}", row))
+        object_tracks = {key: raw.get("trilhas") for (key, _), raw in zip(plan, raw_rows)}
         for key, row in sorted(plan, key=lambda p: p[1]["nome"] in HANDS):      # a mão usa o objeto que ela segura
             out[key] = solve_target(row, lens, depth, faces, out.get("Camera"), done)
             check = firm(out[key], lens, row, log)      # antes das mãos: elas usam a distância do objeto que seguram
@@ -291,11 +294,11 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
     from areas_static import classify, anchor_camera, apply_fixed, calibrate
     result = classify(space(dict(vinculos=joint_links(out, data, lens.cuts), formato="mov-to-3d-areas/1", tamanho=data["size"].tolist(), fps=float(data["fps"]),
                 primeiro_quadro=int(data["first"]), quadros=int(data["n"]), focal_px=lens.f,
-                focal_origem=source, focal_provisoria=lens.provisional, escala="estimada", cortes=lens.cuts, avisos=notes, areas=out), data, depth), modes)
+                focal_origem=source, focal_provisoria=lens.provisional, escala="estimada", cortes=lens.cuts, avisos=notes, areas=out), data, depth), modes, object_tracks)
     if modes and any(k not in out or "fixo" not in out[k] for k in modes):
         raise ValueError("Escolha uma superfície, ponto ou objeto rastreado")
     if control is None and surfaces and "Camera" in out and anchor_camera(result,background):
-        classify(space(result,data,depth),modes)
+        classify(space(result,data,depth),modes,object_tracks)
     distance_depth=S.Depth(fine,lens,n) if fine else depth
     def place():
         if auto and "Camera" in out:
@@ -312,7 +315,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
                 out["Cenario"]=S.solve_scene(background,lens,camera,depth)
             for area in out.values():
                 area.pop("ajuste_cenario",None)
-            classify(space(result,data,depth),modes)
+            classify(space(result,data,depth),modes,object_tracks)
             place()
         out["Camera"]=cycle(background,out["Camera"],lens,control,auto,accepted)
     if ground is not None:

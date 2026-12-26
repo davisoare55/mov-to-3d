@@ -224,7 +224,36 @@ def steady(result, frames, limit):
     return not np.isfinite(e).any() or float(np.nanmedian(e)) <= .5*limit
 
 
-def classify(result, overrides=None):
+def fixed_texture(tracks, frames, C, R, f, c, limit):
+    """Check real feature tracks independently of the fitted object pose."""
+    if tracks is None or len(frames) < 24:
+        return None
+    obs = np.asarray(tracks)[:, frames]
+    seen = np.isfinite(obs).all(2)
+    keep = seen.sum(1) >= 12
+    if keep.sum() < 30:
+        return None
+    obs, seen = obs[keep].astype(float), seen[keep]
+    train = seen & (np.cumsum(seen, axis=1) % 2 == 1)
+    args = C[frames], R[frames], f[frames], c
+    with np.errstate(all="ignore"):
+        xyz, _ = _triangulate(*args, obs, train)
+        err = _misfit(xyz, *args, obs)
+    good = np.isfinite(err) & (err < limit)
+    test = seen & ~train
+    stable = (good & test).sum(1) > .65 * test.sum(1)
+    coverage = seen.sum(0)
+    reliable = coverage >= 5
+    if stable.mean() < .85 or reliable.mean() < .55:
+        return None
+    # A sustained departure must not be hidden by a long stationary prefix.
+    bad = reliable & ((good & seen).sum(0) < .4 * coverage)
+    if np.any(np.convolve(bad.astype(int), np.ones(12), "valid") >= 9):
+        return None
+    return int(np.argmax((good & seen).sum(0)))
+
+
+def classify(result, overrides=None, object_tracks=None):
     """Decide por tomada. Uma imposição guarda o diagnóstico automático."""
     w = result["mundo"]
     if "Camera" not in result["areas"]:
@@ -304,6 +333,14 @@ def classify(result, overrides=None):
             elif own and row["estado"]!="fixo":
                 row.update({k:v for k,v in own.items() if k!="estado"})
             mode=(overrides or {}).get(name,"auto")
+            if (mode == "auto" and row["estado"] == "movel" and a["tipo"] == "objeto"
+                    and not start and "pontos_vivos" not in a and object_tracks):
+                ref = fixed_texture(object_tracks.get(name), g, C, R, f, c, limit)
+                if ref is not None and valid[k[ref]].all():
+                    t = g[ref]
+                    X = P[k[ref]] * [1, 1, f[t]/result["focal_px"]]
+                    row.update(estado="fixo", vertices=X@R[t].T+C[t], referencia=int(t),
+                               textura_fixa=True, motivo="textura acompanha o cenário")
             if mode not in ("auto","fixo","movel"):
                 raise ValueError("Modo inválido: "+mode)
             if mode!="auto":
