@@ -120,3 +120,19 @@ def test_trails_keep_border_coordinates_and_reset_after_absence():
     other, starts = T.trails([gray]*15, masks.astype(np.uint8), 1)
     np.testing.assert_array_equal(points, other)
     np.testing.assert_array_equal(seeds, starts)
+
+
+def test_shape_of_restores_full_frame_coordinates():
+    m = np.zeros((4, 83, 97), bool)
+    m[1, 39:65, 48:55] = True
+    m[1, 52:63, 45:49] = True
+    m[2, -1, -1] = True
+    m[3, :, :] = True
+    for masks in (m, m[:, :, ::-1], m.astype(np.uint8)*255):
+        actual = T.shape_of(masks, 2/3)
+        assert np.isnan(actual[0]).all()
+        for i in range(1, 4):
+            y, x = np.nonzero(masks[i])
+            expected = np.array([x.mean(), y.mean(), x.min(), y.min(), x.max()+1, y.max()+1])
+            np.testing.assert_array_equal(actual[i, 1:], expected / (2/3))
+            assert actual[i, 0] == len(x) / (2/3)**2

@@ -494,10 +494,17 @@ def trails(grays, m, scale):
 def shape_of(m, scale):
     """Área, centro e caixa por quadro, em pixels do original (nan sem alvo)."""
     out = np.full((len(m), 7), np.nan)
-    for f in np.flatnonzero(m.any((1, 2))):
-        q = cv2.moments(m[f].astype(np.uint8), True)
-        x, y, a, b = cv2.boundingRect(m[f].astype(np.uint8))
-        out[f] = np.r_[q["m00"] / scale**2, np.array([q["m10"] / q["m00"], q["m01"] / q["m00"], x, y, x + a, y + b]) / scale]
+    for f, frame in enumerate(m):
+        mask = frame.view(np.uint8) if frame.dtype == np.bool_ else np.ascontiguousarray(frame, dtype=np.uint8)
+        x, y, a, b = cv2.boundingRect(mask)
+        if not a:
+            continue
+        q = cv2.moments(mask[y:y+b, x:x+a], True)
+        # Restore full-frame first moments before dividing, preserving rounding.
+        area = q["m00"]
+        out[f, 0] = area / scale**2
+        out[f, 1:] = np.array([(q["m10"] + x*area) / area, (q["m01"] + y*area) / area,
+                               x, y, x + a, y + b]) / scale
     return out
 
 
