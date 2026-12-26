@@ -6,7 +6,19 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)
 
-![Tracked points on the video, beside the solved 3D scene](docs/images/tracking.gif)
+[![Full scene](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.mp4)
+
+Select a preview for the MP4. The ball trajectory includes estimated positions. [Mixkit](https://mixkit.co/free-stock-video/man-bouncing-a-basketball-ball-2272/)
+
+### Can rotation in wireframe
+
+[![Can rotation in wireframe](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/06-Lata.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/06-Lata.mp4)
+
+| Original vs. 4D Gaussians | Object tracking |
+|---|---|
+| [![Original vs. 4D Gaussians](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/02-Comparacao.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/02-Comparacao.mp4) | [![Object tracking](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/03-Objeto.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/03-Objeto.mp4) |
+| **Gaussian orbit** | **Camera tracking** |
+| [![Gaussian orbit](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/04-Gaussian.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/04-Gaussian.mp4) | [![Camera tracking](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/05-Camera.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/05-Camera.mp4) |
 
 [Português](README.pt-BR.md) · [Command line](docs/cli.md) · [For AI agents](docs/agents.md) · [Result format](docs/format.md) · [Security](SECURITY.md)
 
