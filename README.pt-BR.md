@@ -2,7 +2,19 @@
 
 **Transforme um vídeo em uma cena editável no Blender.** Recupere o movimento da câmera e rastreie objetos pelo nome. O processamento roda no Mac e aceita MOV, MP4 e M4V.
 
-![Pontos rastreados no vídeo, ao lado da cena 3D](docs/images/tracking.gif)
+[![Cena completa](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.mp4)
+
+Abra cada prévia em MP4. A trajetória da bola inclui posições estimadas. [Mixkit](https://mixkit.co/free-stock-video/man-bouncing-a-basketball-ball-2272/)
+
+### Rotação da lata em 3D
+
+[![Rotação da lata em 3D](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/06-Lata.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/06-Lata.mp4)
+
+| Original e Gaussian 4D | Rastreamento do objeto |
+|---|---|
+| [![Original e Gaussian 4D](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/02-Comparacao.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/02-Comparacao.mp4) | [![Rastreamento do objeto](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/03-Objeto.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/03-Objeto.mp4) |
+| **Gaussian 4D em órbita** | **Trajetória da câmera** |
+| [![Gaussian 4D em órbita](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/04-Gaussian.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/04-Gaussian.mp4) | [![Trajetória da câmera](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/05-Camera.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/05-Camera.mp4) |
 
 [English](README.md) · [Comandos](docs/cli.md) · [Agentes de IA](docs/agents.md) · [Segurança](SECURITY.md)
 
