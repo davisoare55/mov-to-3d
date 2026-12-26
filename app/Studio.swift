@@ -493,7 +493,7 @@ final class Studio:ObservableObject {
     r.apply(self);base=r
     if r.floor=="nao" || r.floor=="auto" || d.areas[r.floor]?.tipo=="superficie"{floor=r.floor}
    }else{status=ui("Resultado anterior sem configuração salva. Para editar, marque e rastreie o trecho novamente.", "No saved settings for this older result. Mark the range and track again to edit it.")}
-  }catch{status=ui("Arquivo inválido. Abra um resultado salvo pelo MOV to 3D.", "Invalid file. Open a result saved by MOV to 3D.")}
+  }catch{status=ui("Arquivo inválido. Abra um resultado salvo pelo MOV.3D.", "Invalid file. Open a result saved by MOV.3D.")}
  }
  func choose(_ json:Bool){
   pause();let p=NSOpenPanel();p.allowedContentTypes=json ? [.json]:[.movie,.video];p.allowsMultipleSelection=false
@@ -1016,7 +1016,7 @@ struct Panel:View {
   VStack(spacing:0){
    HStack(spacing:14){
     Image(systemName:"viewfinder").font(.title).foregroundColor(mint)
-    Text("MOV to 3D").font(.title3.bold())
+    Text("MOV.3D").font(.title3.bold())
     Divider().frame(height:18)
     Text(s.file.lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
     Spacer()
@@ -1326,7 +1326,7 @@ extension Panel {
  // O estado mora no app, não na janela: fechar, minimizar ou reabrir mostra o mesmo trabalho.
  @NSApplicationDelegateAdaptor(Keeper.self) var keeper
  @StateObject var studio=Studio(restoring:true)
- var body:some Scene{Window("MOV to 3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
+ var body:some Scene{Window("MOV.3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
 }
 final class Keeper:NSObject,NSApplicationDelegate {
  weak var studio:Studio?

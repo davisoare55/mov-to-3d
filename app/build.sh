@@ -18,7 +18,7 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundleExecutable</key><string>MOVto3D</string>
 <key>CFBundleIdentifier</key><string>io.github.davisoare55.mov-to-3d</string>
-<key>CFBundleName</key><string>MOV to 3D</string>
+<key>CFBundleName</key><string>MOV.3D</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>0.5.0</string>
