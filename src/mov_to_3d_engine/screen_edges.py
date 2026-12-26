@@ -88,3 +88,35 @@ def phone_evidence(gray, mask, scale):
         return None
     lines[[1, 3]] /= scale
     return lines.tolist()
+
+
+def stable_lines(rows, cuts=(), scale=1.):
+    """Smooth observed slopes and intersections separately within each continuous shot."""
+    if len(rows) < 3:
+        return rows
+    from scipy.sparse import diags
+    from scipy.sparse.linalg import spsolve
+
+    def fit(x, strength, tolerance):
+        n = len(x)
+        d = diags([1., -2., 1.], [0, 1, 2], shape=(n-2, n))
+        penalty = (strength * (d.T @ d)).tocsc()
+        z = x
+        for _ in range(6):
+            w = 1 / np.sqrt(1 + ((z-x)/tolerance)**2)
+            z = spsolve(penalty + diags(w), w*x)
+        return z
+
+    data = np.array(rows, dtype=float)
+    indices = data[:, 0]
+    breaks = np.flatnonzero((np.diff(indices) != 1) | np.isin(indices[1:], list(cuts))) + 1
+    for segment in np.split(data, breaks):
+        if len(segment) < 3:
+            continue
+        a, b, c, d = segment[:, 1:].T
+        x = (c*b+d)/(1-c*a)
+        y = a*x+b
+        u, v = fit(x, 6, 2/scale), fit(y, 6, 2/scale)
+        p, q = fit(a, 65, .012), fit(c, 65, .012)
+        segment[:, 1:] = np.column_stack((p, v-p*u, q, u-q*v))
+    return [[int(i), *values] for i, *values in data.tolist()]

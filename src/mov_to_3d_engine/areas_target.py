@@ -1199,9 +1199,10 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
             if back:
                 log(f"{r['nome']}: sumiu e voltou {lost} vez(es), {back} religada(s) pela estampa")
         if r["nome"] in ("cell phone", "phone", "smartphone"):
-            from screen_edges import phone_evidence
+            from screen_edges import phone_evidence, stable_lines
             r["linhas_tela"] = [[i, *line] for i, gray in enumerate(grays)
                                 if (line := phone_evidence(gray, r["m"][i], scale)) is not None]
+            r["linhas_tela"] = stable_lines(r["linhas_tela"], cuts, scale)
         r["medidas"] = shape_of(r["m"], scale)
         r["escala"], r["maos"] = scale, hands
         if r["nome"] in ROUND or r["nome"] in HANDS:        # a estampa ou a pele é lida de novo na solução

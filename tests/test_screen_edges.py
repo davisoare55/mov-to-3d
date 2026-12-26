@@ -21,3 +21,15 @@ def test_defocused_display():
     assert phone_evidence(image, mask*0, 1) is None
     assert phone_evidence(image, mask, 0) is None
     assert phone_evidence(image, mask[:, ::-1], 1) is None
+
+
+def test_smoothing_respects_cuts_and_missing_frames():
+    from screen_edges import stable_lines
+    rows = [[i, 0, 80, 0, 140 + i] for i in range(7)]
+    rows[3][-1] += 4
+    tail = [[7, 0, 15, 0, 37], [8, 0, 14, 0, 36], [10, 0, 90, 0, 180]]
+    result = stable_lines(rows + tail, [7])
+    assert result[7:] == tail
+    assert 143 <= result[3][-1] < 145
+    assert rows[3][-1] == 147
+    assert stable_lines([]) == []
