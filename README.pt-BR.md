@@ -4,7 +4,7 @@
 
 ## Apoie o MOV.3D
 
-O MOV.3D é gratuito e de código aberto. Você pode apoiar o desenvolvimento assinando o [LETR Pro](https://apps.apple.com/br/app/letr-legendas-animadas/id6771157732), meu app de legendas animadas. Também pode [relatar um problema](https://github.com/davisoare55/mov-to-3d/issues) ou contribuir com código.
+O MOV.3D é gratuito e de código aberto. [Entre grátis na comunidade do Patreon](https://www.patreon.com/c/emontagem). Você pode apoiar o desenvolvimento assinando o [LETR Pro](https://apps.apple.com/br/app/letr-legendas-animadas/id6771157732), meu app de legendas animadas. Também pode [relatar um problema](https://github.com/davisoare55/mov-to-3d/issues) ou contribuir com código.
 
 ## Demos
 

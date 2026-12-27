@@ -4,7 +4,7 @@
 
 ## Support
 
-MOV.3D is free and open source. You can support development by subscribing to [LETR Pro](https://apps.apple.com/app/id6771157732), my animated captions app. You can also [report a tracking issue](https://github.com/davisoare55/mov-to-3d/issues) or contribute code.
+MOV.3D is free and open source. [Join me on Patreon](https://www.patreon.com/c/emontagem) for free. You can also support development by subscribing to [LETR Pro](https://apps.apple.com/app/id6771157732), my animated captions app. You can also [report a tracking issue](https://github.com/davisoare55/mov-to-3d/issues) or contribute code.
 
 [![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
