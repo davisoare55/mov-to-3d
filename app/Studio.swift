@@ -1331,7 +1331,14 @@ extension Panel {
  // O estado mora no app, não na janela: fechar, minimizar ou reabrir mostra o mesmo trabalho.
  @NSApplicationDelegateAdaptor(Keeper.self) var keeper
  @StateObject var studio=Studio(restoring:true)
- var body:some Scene{Window("MOV.3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)}
+ var body:some Scene{Window("MOV.3D",id:"principal"){Panel(s:studio).onAppear{keeper.studio=studio}}.defaultSize(width:1200,height:780)
+ .commands {
+  CommandMenu(ui("Apoiar", "Support")) {
+   Button(ui("Apoiar o MOV.3D", "Support MOV.3D")) { NSWorkspace.shared.open(URL(string:"https://github.com/davisoare55/mov-to-3d#support")!) }
+   Button(ui("Conhecer o LETR Pro", "Explore LETR Pro")) { NSWorkspace.shared.open(URL(string:"https://apps.apple.com/app/id6771157732")!) }
+  }
+ }
+ }
 }
 final class Keeper:NSObject,NSApplicationDelegate {
  weak var studio:Studio?

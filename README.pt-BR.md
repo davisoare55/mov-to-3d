@@ -2,6 +2,12 @@
 
 **Transforme um vídeo em uma cena editável no Blender.** Recupere o movimento da câmera e rastreie objetos pelo nome. O processamento roda no Mac e aceita MOV, MP4 e M4V.
 
+## Apoie o MOV.3D
+
+O MOV.3D é gratuito e de código aberto. Você pode apoiar o desenvolvimento assinando o [LETR Pro](https://apps.apple.com/br/app/letr-legendas-animadas/id6771157732), meu app de legendas animadas. Também pode [relatar um problema](https://github.com/davisoare55/mov-to-3d/issues) ou contribuir com código.
+
+## Demos
+
 [![Cena completa](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.mp4)
 
 Abra cada prévia em MP4. A trajetória da bola inclui posições estimadas. [Mixkit](https://mixkit.co/free-stock-video/man-bouncing-a-basketball-ball-2272/)

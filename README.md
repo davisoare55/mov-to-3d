@@ -2,9 +2,15 @@
 
 **Turn a single video into an editable Blender scene on your Mac.** Match the camera, track a prop by name and bring the motion into Blender as separate elements. Use the Mac app, the Blender add-on, the CLI or a local MCP server.
 
+## Support
+
+MOV.3D is free and open source. You can support development by subscribing to [LETR Pro](https://apps.apple.com/app/id6771157732), my animated captions app. You can also [report a tracking issue](https://github.com/davisoare55/mov-to-3d/issues) or contribute code.
+
 [![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)
+
+## Demos
 
 [![Full scene](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/01-Completa.mp4)
 
