@@ -1,0 +1,9 @@
+MOV.3D | Prévia 0.2.1 · Build 5 | Windows 11 x64 com .NET Framework 4.8 ou superior (componente do sistema)
+O instalador abre o aplicativo e cria MOV.3D Build 5 no menu Iniciar. Instalação por usuário em %LOCALAPPDATA%\MOV3D. Não exige download. A reinstalação verifica arquivos e mantém a prévia anterior separada. Remoção manual da pasta desta versão e do atalho.
+Escolha um vídeo local confiável 16:9. O destino sugerido fica junto ao vídeo. Salvar como permite trocar o caminho. Analisar cria um JSON novo sem sobrescrever. Se interrompido, reabra e reinicie a análise do começo. Os caminhos da última tentativa ficam localmente em pending5.txt até o sucesso.
+Vídeo inteiro, 480×270, focal presumida, escala relativa, sem tempos originais. Estimativas podem falhar. Null indica ausência. Câmera exige paralaxe e textura estática. Cilindro vermelho vertical opcional. A placa usa quatro marcadores (plate.js), e o plano 2D exige retângulo numérico. Sem editor ou exportação Blender.
+MOV.3D GPL-3.0-or-later. Fontes do aplicativo e build.cmd incluídos. Node.js 22.22.0 x64 e OpenCV.js @techstark/opencv-js 5.0.0-release.1 com licenças locais.
+Usa FFmpeg 8.1.4 sem alterações, executável separado LGPL 2.1 ou posterior. https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+Código-fonte, assinatura, licença e build-ffmpeg.sh incluídos. Compilação com LLVM-MinGW 20261215 UCRT. Sem rede, codecs limitados. Em pasta limpa, copie as fontes e dependências incluídas e execute build.cmd no Windows para recriar o instalador.
+
+Apoiar é opcional. Apoiar MOV.3D e LETR Pro abrem no navegador. O processamento não exige apoio.

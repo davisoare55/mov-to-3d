@@ -15,7 +15,7 @@ def command(**options):
 
 
 @pytest.mark.parametrize("options", [
-    dict(frames=2), dict(frames=601), dict(start_frame=-1), dict(people=0), dict(people=7), dict(areas=["camera", "--video"]),
+    dict(frames=2), dict(frames=-1), dict(start_frame=-1), dict(people=0), dict(people=7), dict(areas=["camera", "--video"]),
     dict(quality="ultra"), dict(names=["--saida"]), dict(names=["a;b"]), dict(names=["../x"]), dict(names=["x" * 61]), dict(names=["cup"] * 21),
     dict(areas=[]), dict(ground="Superficie_0"), dict(ground="--x"), dict(focal_px=float("nan")), dict(focal_px=0),
     dict(surfaces=[[0, 1, 2, 3]]), dict(surfaces=[[.5, 1, 2, 3, 4]]), dict(points=[[0, float("inf"), 1]]), dict(points=[[0, -1, 1]]),
@@ -85,3 +85,10 @@ def test_catalog_is_pinned():
     for m in models.catalog():
         assert m["url"].startswith("https://") and len(m["sha256"]) == 64 and m["size"] > 0 and m["license"]
         assert not m["path"].startswith("/") and ".." not in m["path"] and "/resolve/main/" not in m["url"]
+
+
+def test_long_range_and_late_marks():
+    for length in (0, 625, 12000):
+        assert '--ponto' in command(frames=length, points=[[610, 50, 80]])
+    with pytest.raises(ValueError):
+        command(frames=610, points=[[610, 50, 80]])

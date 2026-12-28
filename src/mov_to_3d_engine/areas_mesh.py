@@ -37,7 +37,7 @@ def bodies(video, first, rows, cache, log=print, full=False, only=None):
                 extra["recorte"] = str(tmp / "m.npz")
             (tmp / "j.json").write_text(json.dumps(dict(**extra, video=str(video), primeiro=int(first), linhas=[[int(r[0]), *map(float, r[1:])] for r in rows],
                                                         pesos=str(folder), saida=str(tmp / "o.npz"))))
-            r = subprocess.run([python, str(code), str(tmp / "j.json")], capture_output=True, text=True, timeout=1800)
+            r = subprocess.run([python, str(code), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
             if r.returncode:
                 raise RuntimeError(r.stderr.strip()[-400:])
             with np.load(tmp / "o.npz") as o:

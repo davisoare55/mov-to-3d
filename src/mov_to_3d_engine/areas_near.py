@@ -90,7 +90,7 @@ def search(imgs, frames, log=print):
         np.save(tmp / "k.npy", np.stack([imgs[f] for f in frames]))
         (tmp / "j.json").write_text(json.dumps(dict(frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"), names=["hand", "person"],
                                                     sam=str(MODELS / "sam31-mlx"), score=.3)))
-        r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=1800)
+        r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
         if r.returncode:
             raise RuntimeError("Busca na lupa: " + r.stderr.strip()[-400:])
         with np.load(tmp / "o.npz") as z:

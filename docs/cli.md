@@ -17,7 +17,7 @@ Run commands from the repository with `uv run mov-to-3d`, or call `.venv/bin/mov
 
 | Option | Meaning |
 | --- | --- |
-| `--start-frame N`, `--frames N` | Range to track, 3 to 600 frames. `--frames 0` reads to the end of a short video |
+| `--start-frame N`, `--frames N` | Range to track, at least 3 frames. `--frames 0` reads to the end of the video |
 | `--areas camera depth face hands body` | What to solve. Default: `camera depth` |
 | `--people N` | How many people to follow, 1 to 6 |
 | `--names cup "red car"` | Objects to find by name |

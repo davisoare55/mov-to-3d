@@ -186,7 +186,7 @@ struct SceneData:Decodable {
  static func read(_ url:URL)throws->Self{
   let d=try JSONDecoder().decode(Self.self,from:Data(contentsOf:url))
   let n=d.quadros
-  guard n>0,n<=600,d.primeiro_quadro>=0,d.primeiro_quadro<Int.max-n,d.fps>0,d.fps<=1000,d.tamanho.count==2,d.tamanho.allSatisfy({$0>0}),d.focal_px>0,d.mundo.origem_camera.count==n,d.mundo.rotacao_camera.count==n,d.mundo.focal_px.count==n,d.mundo.tomada.count==n else{throw CocoaError(.fileReadCorruptFile)}
+  guard n>0,d.primeiro_quadro>=0,d.primeiro_quadro<Int.max-n,d.fps>0,d.fps<=1000,d.tamanho.count==2,d.tamanho.allSatisfy({$0>0}),d.focal_px>0,d.mundo.origem_camera.count==n,d.mundo.rotacao_camera.count==n,d.mundo.focal_px.count==n,d.mundo.tomada.count==n else{throw CocoaError(.fileReadCorruptFile)}
   guard d.areas.values.allSatisfy({(0...n).contains($0.inicio ?? 0)}),
         d.mundo.focal_px.allSatisfy({$0>0}),d.mundo.origem_camera.allSatisfy({$0.count==3}),
         d.mundo.rotacao_camera.allSatisfy({$0.count==3 && $0.allSatisfy{$0.count==3}}) else{throw CocoaError(.fileReadCorruptFile)}
@@ -244,7 +244,7 @@ struct BodyMesh {
   }
   guard let pos=raw.range(of:Data("linhas.npy".utf8))?.upperBound,pos+256<raw.count,
     let text=String(data:raw[pos..<pos+256],encoding:.isoLatin1) ?? Optional(String(decoding:raw[pos..<pos+256],as:UTF8.self)),
-    let prefix=text.range(of:"'shape': ("),let n=Int(text[prefix.upperBound...].prefix(while:{$0.isNumber})),(1...600).contains(n),
+    let prefix=text.range(of:"'shape': ("),let n=Int(text[prefix.upperBound...].prefix(while:{$0.isNumber})),n>0,n<=raw.count/(18439*3*4),
     let rows=array("linhas",Float.self,"<f4",n*6),let v=array("malha",Float.self,"<f4",n*18439*3),let t=array("faces",Int32.self,"<i4",36874*3),
     t.allSatisfy({$0>=0 && $0<18439}),v.allSatisfy({$0.isFinite}) else{return nil}
   var lookup=[Int:Int]()
@@ -358,7 +358,7 @@ final class Studio:ObservableObject {
   }
   manager.setActionName(title);undoAvailable=true
  }
- static let limit=600,shots=12
+ static let shots=12
  var length:Int{max(1,Int((total*fps).rounded()))}
  var first:Int{Int((start*fps).rounded())}
  func shots(){
@@ -457,7 +457,7 @@ final class Studio:ObservableObject {
  func pause(){player.pause();playing=false}
  func seek(_ i:Int){frame=max(0,min(frames-1,i));player.seek(to:CMTime(seconds:start+Double(frame)/fps,preferredTimescale:60000),toleranceBefore:.zero,toleranceAfter:.zero)}
  func toggle(){if playing{pause()}else{if frame==frames-1{seek(0)};playing=true;player.play()}}
- func reset(){pause();motion=[:];data=nil;output=nil;clearMarks();selected=[];tool=0;orbit=false;wishes=[];edited=false;candidates=[];who="";side="";joint="";link = -1;floor="auto";base=nil;frames=min(600,max(1,Int((min(seconds,total-start)*fps).rounded())));seek(0)}
+ func reset(){pause();motion=[:];data=nil;output=nil;clearMarks();selected=[];tool=0;orbit=false;wishes=[];edited=false;candidates=[];who="";side="";joint="";link = -1;floor="auto";base=nil;frames=max(1,Int((min(seconds,total-start)*fps).rounded()));seek(0)}
  var width=960.0
  func load(_ url:URL,_ result:URL?=nil){
   let asset=AVURLAsset(url:url)
@@ -472,7 +472,7 @@ final class Studio:ObservableObject {
   let size=raster.applying(track.preferredTransform)
   width=abs(size.width);ratio=abs(size.width/size.height);fps=track.nominalFrameRate>0 ? Double(track.nominalFrameRate):30
   if result==nil{names="";face=false;hands=false;body=false;deep=true;automatic4D=true;light4D=false;aligned=true;actors=true;surfaces=true}
-  file=url;start=0;total=asset.duration.seconds;seconds=min(total,600/fps);player.replaceCurrentItem(with:AVPlayerItem(asset:asset));reset();shots();status=ui("Escolha o trecho e clique em Rastrear.", "Choose a range and click Track.")
+  file=url;start=0;total=asset.duration.seconds;seconds=total;player.replaceCurrentItem(with:AVPlayerItem(asset:asset));reset();shots();status=ui("Escolha o trecho e clique em Rastrear.", "Choose a range and click Track.")
   if let u=result{read(u,initial:true)}
  }
  func read(_ u:URL,initial:Bool=false){
@@ -948,11 +948,11 @@ struct TrimBar:View{
  @ObservedObject var s:Studio
  @State var draft:(a:Int,b:Int)?
  @State var grip=0          // 1 início, 2 fim, 3 meio
- static func moved(_ grip:Int,_ a:Int,_ b:Int,_ d:Int,_ total:Int,_ limit:Int=Studio.limit)->(a:Int,b:Int){
+ static func moved(_ grip:Int,_ a:Int,_ b:Int,_ d:Int,_ total:Int)->(a:Int,b:Int){
   let least=min(3,total)
   switch grip{
-  case 1:let x=max(0,min(b-least,a+d));return (x,min(b,x+limit))
-  case 2:let y=min(total,max(a+least,b+d));return (max(a,y-limit),y)
+  case 1:let x=max(0,min(b-least,a+d));return (x,b)
+  case 2:let y=min(total,max(a+least,b+d));return (a,y)
   default:let x=max(0,min(total-(b-a),a+d));return (x,x+b-a)
   }
  }
@@ -1068,14 +1068,13 @@ struct Panel:View {
     Group{
      Text(ui("Trecho", "Range")).font(.headline)
      Text(ui("Arraste as pontas verdes na régua embaixo do vídeo.", "Drag the green handles on the timeline below the video.")).font(.caption).foregroundColor(.secondary)
-     Button(s.total*s.fps < 600.5 ? ui("Vídeo inteiro", "Entire video") : ui("Primeiros 600 quadros", "First 600 frames")){s.changeRange(0,min(s.total,600/s.fps))}
+     Button(ui("Vídeo inteiro", "Entire video")){s.changeRange(0,s.total)}
      Menu(String(format:ui("Duração · %.2f s", "Duration · %.2f s"),Double(s.frames)/s.fps)){
-      Button(ui("Até o fim ou 600 quadros", "To the end or 600 frames")){s.changeRange(s.start,min(s.total-s.start,600/s.fps))}
+      Button(ui("Até o fim", "To the end")){s.changeRange(s.start,s.total-s.start)}
       ForEach([1.0,2,3,4,5,10,15],id:\.self){length in
-       if length<=s.total-s.start && length*s.fps<=600{Button("\(Int(length)) s"){s.changeRange(s.start,length)}}
+       if length<=s.total-s.start{Button("\(Int(length)) s"){s.changeRange(s.start,length)}}
       }
      }
-     if s.total*s.fps>600.5{Text(ui("Até 600 quadros por trecho. Arraste o meio da régua para escolher outra parte.", "Up to 600 frames per range. Drag the middle of the range to move it.")).font(.caption)}
      Divider()
     }
     Group{
@@ -1445,9 +1444,10 @@ final class SplatScene {
  init(_ result:URL,_ video:URL,_ n:Int,source:URL?=nil)throws{
   let url=try source ?? Self.url(result,video)
   let b=try Data(contentsOf:url,options:.mappedIfSafe)
+  guard n>0,n<=b.count/16 else{throw CocoaError(.fileReadCorruptFile)}
   let head=44+n*16
   let digest=SHA256.hash(data:try Data(contentsOf:result))
-  guard (1...600).contains(n),b.count>=head,(b.count-head)%(4*Self.fields)==0,
+  guard n>0,b.count>=head,(b.count-head)%(4*Self.fields)==0,
     b.prefix(8)==Data("TA4D0002".utf8),b[8..<40].elementsEqual(digest) else{throw CocoaError(.fileReadCorruptFile)}
   let total=(b.count-head)/(4*Self.fields)
   var list=[(Int,Int,Int,Int)]()

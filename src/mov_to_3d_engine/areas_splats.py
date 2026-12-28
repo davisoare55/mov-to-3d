@@ -149,8 +149,8 @@ def export(video,source,dest,cache,measure=0,light=False):
     raw=Path(source).read_bytes()
     d=json.loads(raw)
     n=d["quadros"]
-    if not 1<=n<=600 or "Camera" not in d["areas"] or "Cenario" not in d["areas"]:
-        raise ValueError("Use câmera e profundidade num trecho de até 600 quadros")
+    if n<1 or "Camera" not in d["areas"] or "Cenario" not in d["areas"]:
+        raise ValueError("Use câmera e profundidade")
     shots=np.asarray(d["mundo"]["tomada"])
     if len(shots)!=n:
         raise ValueError("Número de quadros incompatível")

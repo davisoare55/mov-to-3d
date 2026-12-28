@@ -1,10 +1,8 @@
-# MOV to 3D
+# MOV.3D
 
-**Transforme um vídeo em uma cena editável no Blender.** Recupere o movimento da câmera e rastreie objetos pelo nome. O processamento roda no Mac e aceita MOV, MP4 e M4V.
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-## Apoie o MOV.3D
-
-O MOV.3D é gratuito e de código aberto. [Entre grátis na comunidade do Patreon](https://www.patreon.com/c/emontagem). Você pode apoiar o desenvolvimento assinando o [LETR Pro](https://apps.apple.com/br/app/letr-legendas-animadas/id6771157732), meu app de legendas animadas. Também pode [relatar um problema](https://github.com/davisoare55/mov-to-3d/issues) ou contribuir com código.
+Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Windows é uma prévia sem assinatura, com saída JSON. As exportações para Blender e After Effects estão no Mac.
 
 ## Demos
 
@@ -89,10 +87,14 @@ Para testar, libere apenas a pasta `examples` e peça ao agente que inspecione `
 
 - Uma câmera só não mede tamanho real. A escala é estimada.
 - A distância de objetos em movimento pode errar bastante, mesmo quando o rastreio na imagem está certo. No vídeo de demonstração, o copo ficou cerca de 55 cm fora do lugar em 3D, e o erro mediano da câmera foi de 0,09 cm.
-- Até 600 quadros por vez.
+- A duração depende da memória disponível.
 
 ## Privacidade e licença
 
 O MOV to 3D processa os vídeos no Mac, sem conta, telemetria ou envio de imagens. Confira a privacidade do seu cliente de IA, que pode enviar nomes de arquivos e registros ao provedor. O código é [GPL-3.0-or-later](LICENSE). Os modelos têm licenças próprias e não vêm junto.
 
 [Relate problemas ou sugira melhorias](https://github.com/davisoare55/mov-to-3d/issues/new/choose). Para falhas de segurança, use o [canal privado](SECURITY.md). Veja também o [guia de contribuição](CONTRIBUTING.md) e a [lista de evidências da OpenSSF](docs/best-practices.md).
+
+## Apoie o MOV.3D
+
+O MOV.3D é gratuito e de código aberto. [Entre grátis na comunidade do Patreon](https://www.patreon.com/c/emontagem). Você pode apoiar o desenvolvimento assinando o [LETR Pro](https://apps.apple.com/br/app/letr-legendas-animadas/id6771157732), meu app de legendas animadas. Também pode [relatar um problema](https://github.com/davisoare55/mov-to-3d/issues) ou contribuir com código.

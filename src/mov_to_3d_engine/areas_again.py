@@ -32,8 +32,9 @@ def breaks(O, cuts=()):
             g += 1
         if g >= n - 1:
             break
-        if not any(f - BEFORE < c <= g for c in cuts):
-            near = np.arange(max(0, f - BEFORE), f + 1)
+        if not any(f < c <= g for c in cuts):
+            start = max([0, f - BEFORE] + [c for c in cuts if c <= f])
+            near = np.arange(start, f + 1)
             top = alive[near].max()
             back = np.arange(g, min(n, g + AFTER), STEP)
             back = back[[good[b] and not any(g < c <= b for c in cuts) for b in back]]
@@ -95,30 +96,71 @@ def again(grays, m, O, scale, cuts=()):
     sift = cv2.SIFT_create(1500, contrastThreshold=.005)
     lk = dict(winSize=(25, 25), maxLevel=2, flags=cv2.OPTFLOW_USE_INITIAL_FLOW)
     for a, lost, back in holes:
-        who = np.flatnonzero(np.isfinite(O[:, a, 0]))
-        p = ((O[who, a] + .5) * scale - .5).astype(np.float32)
-        first, reach, hit = pattern(sift, grays[a], m[a]), max(6., .06 * max(cv2.boundingRect(m[a].astype(np.uint8))[2:])), False
-        for f in back:
-            M = move(first, pattern(sift, grays[f], m[f]))
-            if M is None:
+        # Primeiro o caminho original. Só se falhar, tentar outras vistas da mesma tomada.
+        start = max([0, lost - BEFORE] + [c for c in cuts if c <= lost])
+        views = [a]
+        for ref in (lost - 3, lost - 7):
+            if ref >= start and ref not in views and np.isfinite(O[:, ref, 0]).sum() >= FEW:
+                views.append(ref)
+        cache = {}
+        # Em perdas curtas, tentar também a translação entre centros de máscaras.
+        # A máscara só inicializa a busca. A imagem precisa confirmar cada ponto.
+        fallback = back[0] - lost <= 8 and np.isfinite(O[:, lost, 0]).sum() >= FEW
+        attempts = [(v, False) for v in views]
+        if fallback:
+            attempts.extend((v, True) for v in (lost, lost - 1, lost - 2)
+                            if v >= start and np.isfinite(O[:, v, 0]).sum() >= FEW)
+        hit = False
+        for a, local in attempts:
+            who = np.flatnonzero(np.isfinite(O[:, a, 0]))
+            # Uma recuperação anterior pode ter invalidado esta vista.
+            if len(who) < 6:
                 continue
-            g = (p @ M[:, :2].T + M[:, 2]).astype(np.float32)
-            then, at = grays[a], p
-            if np.abs(M[:, :2] - np.eye(2)).max() > TURN:       # girou ou cresceu: a imagem antiga acompanha antes da comparação
-                then, at = cv2.warpAffine(then, M, (w, h), borderMode=cv2.BORDER_REPLICATE), g
-            q, s, _ = cv2.calcOpticalFlowPyrLK(then, grays[f], at[:, None], g[:, None].copy(), **lk)
-            r, t, _ = cv2.calcOpticalFlowPyrLK(grays[f], then, q, at[:, None].copy(), **lk)
-            q, r = q[:, 0], r[:, 0]
-            i = np.clip(np.nan_to_num(q), 0, [w - 1, h - 1]).astype(int)
-            ok = (s.ravel() > 0) & (t.ravel() > 0) & (np.linalg.norm(r - at, axis=1) < .8) & (np.linalg.norm(q - g, axis=1) < reach) & m[f][i[:, 1], i[:, 0]]
-            ok &= ~np.isfinite(O[who, f, 0])
-            if ok.sum() >= 6:
-                O[who[ok], f] = (q[ok] + .5) / scale - .5
-                if not hit:
-                    least = max(6, ok.sum() / 3)
-                    # os quadros entre a volta e a primeira confirmação também recebem os pontos antigos
-                    rewind(grays, m, O, scale, who[ok], f, back[0])
-                hit = True
+            p = ((O[who, a] + .5) * scale - .5).astype(np.float32)
+            first = None if local else pattern(sift, grays[a], m[a])
+            reach = max(6., .06 * max(cv2.boundingRect(m[a].astype(np.uint8))[2:]))
+            for f in (range(back[0], min(back[0]+3, len(grays))) if local else back):
+                if local and (any(lost < c <= f for c in cuts) or not m[f].any()):
+                    break
+                if not local and f not in cache:
+                    cache[f] = pattern(sift, grays[f], m[f])
+                if local:
+                    boxes = [cv2.boundingRect(m[t].astype(np.uint8)) for t in (a, f)]
+                    if min(min(b[2:]) for b in boxes) < 10:
+                        continue
+                    delta = np.subtract(boxes[1], boxes[0])
+                    M = np.c_[np.eye(2), delta[:2] + .5 * delta[2:]]
+                else:
+                    M = move(first, cache[f])
+                if M is None:
+                    continue
+                g = (p @ M[:, :2].T + M[:, 2]).astype(np.float32)
+                then, at = grays[a], p
+                if np.abs(M[:, :2] - np.eye(2)).max() > TURN:       # girou ou cresceu: a imagem antiga acompanha antes da comparação
+                    then, at = cv2.warpAffine(then, M, (w, h), borderMode=cv2.BORDER_REPLICATE), g
+                q, s, _ = cv2.calcOpticalFlowPyrLK(then, grays[f], at[:, None], g[:, None].copy(), **lk)
+                r, t, _ = cv2.calcOpticalFlowPyrLK(grays[f], then, q, at[:, None].copy(), **lk)
+                q, r = q[:, 0], r[:, 0]
+                i = np.clip(np.nan_to_num(q), 0, [w - 1, h - 1]).astype(int)
+                ok = (s.ravel() > 0) & (t.ravel() > 0) & (np.linalg.norm(r - at, axis=1) < .8) & (np.linalg.norm(q - g, axis=1) < reach) & m[f][i[:, 1], i[:, 0]]
+                ok &= ~np.isfinite(O[who, f, 0])
+                if local:
+                    for idx in np.flatnonzero(ok):
+                        patches = [cv2.getRectSubPix(img, (11, 11), tuple(pt)) for img, pt in
+                                   ((then, at[idx]), (grays[f], q[idx]))]
+                        ok[idx] = min(x.std() for x in patches) >= 5 and cv2.matchTemplate(
+                            *patches, cv2.TM_CCOEFF_NORMED)[0, 0] >= .8
+                if ok.sum() >= 6:
+                    O[who[ok], f] = (q[ok] + .5) / scale - .5
+                    if not hit:
+                        least = max(6, ok.sum() / 3)
+                        # os quadros entre a volta e a primeira confirmação também recebem os pontos antigos
+                        rewind(grays, m, O, scale, who[ok], f, back[0])
+                    hit = True
+                    if local:
+                        break
+            if hit:
+                break
         if hit:         # ponto nascido durante a perda herdaria um lugar errado: só vale desde a volta dos antigos
             seen = np.isfinite(O[..., 0])
             tied = np.flatnonzero(seen[who][:, lost+1:].sum(0) >= least)[0] + lost + 1
@@ -126,3 +168,33 @@ def again(grays, m, O, scale, cuts=()):
             O[(born > lost) & (born < tied), :tied] = np.nan
         done += hit
     return O, done, len(holes)
+
+
+def hidden_projection(points, poses, K, trusted, hidden, size):
+    """Experimental predictions only. Object-local XYZ, object-to-camera 4x4 poses.
+    Supply independent pose confidence and occlusion flags per frame and point.
+    Never insert these predictions into the observed tracks.
+    """
+    xyz = np.asarray(points, float)
+    poses = np.asarray(poses, float)
+    n, m = len(poses), len(xyz)
+    if (xyz.shape != (m, 3) or poses.shape != (n, 4, 4) or np.shape(K) != (3, 3)
+            or np.shape(trusted) != (n,) or np.shape(hidden) != (n, m)
+            or np.asarray(trusted).dtype != bool or np.asarray(hidden).dtype != bool):
+        raise ValueError("Invalid geometry or visibility flags")
+    w, h = size
+    out = np.full((n, m, 2), np.nan)
+    for f in np.flatnonzero(trusted):
+        pose = poses[f]
+        R = pose[:3, :3]
+        if (not np.isfinite(pose).all() or not np.allclose(pose[3], [0, 0, 0, 1])
+                or not np.allclose(R.T @ R, np.eye(3), atol=1e-4) or np.linalg.det(R) < 0):
+            continue
+        camera = xyz @ R.T + pose[:3, 3]
+        uvz = camera @ np.asarray(K).T
+        good = hidden[f] & (camera[:, 2] > 0) & (uvz[:, 2] > 0) & np.isfinite(uvz).all(1)
+        ids = np.flatnonzero(good)
+        uv = uvz[ids, :2] / uvz[ids, 2:]
+        inside = ((uv >= 0) & (uv < [w, h])).all(1)
+        out[f, ids[inside]] = uv[inside]
+    return out

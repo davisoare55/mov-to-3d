@@ -70,7 +70,7 @@ def test_real_decoder_and_cache(tmp_path, monkeypatch):
     writer.release()
     assert len(S.load_frames(video, 2, 5, 200)) == 4
     with pytest.raises(ValueError):
-        S.load_frames(video, 0, S.MAX_FRAMES+1, 200)
+        S.load_frames(video, 0, -1, 200)
     with pytest.raises(ValueError):
         S.load_frames(video, 0, 2, 200)
     monkeypatch.setattr(S, "face_lens", lambda frames, *_: np.full((5, 468, 3), np.nan))
@@ -122,3 +122,16 @@ def test_world_single_decode_interruption_resume_and_block(tmp_path, monkeypatch
     r=S.world_once(data,"inexistente",cache=tmp_path)
     monkeypatch.setattr(subprocess,"run",abort)
     np.testing.assert_equal(S.world_once(data,"inexistente",cache=tmp_path)["depth"],r["depth"])
+
+
+def test_read_full_clip_and_resume_past_600(tmp_path):
+    path = str(tmp_path / 'long.avi')
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'MJPG'), 25., (64, 48))
+    assert writer.isOpened()
+    for i in range(625):
+        writer.write(np.full((48, 64, 3), i % 200, np.uint8))
+    writer.release()
+    for start, count, expected in [(0, 0, 625), (0, 610, 610), (601, 0, 24), (602, 5, 5)]:
+        frames = S.load_frames(path, start, count, 64)[0]
+        assert len(frames) == expected
+        assert abs(frames[-1].mean() - (start + expected - 1) % 200) < 2
