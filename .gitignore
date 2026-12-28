@@ -20,3 +20,5 @@ dist/
 *.task
 .env*
 .claude/
+AGENTS.md
+CLAUDE.md

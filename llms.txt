@@ -12,6 +12,5 @@
 
 ## Project
 
-- [AGENTS.md](AGENTS.md): code map and checks
 - [Security](SECURITY.md): protections and private reports
 - [Credits and licences](THIRD_PARTY.md): models and included code
