@@ -151,7 +151,7 @@ def look(result, video, frames, cache, log):
             np.save(tmp / "k.npy", images)
             (tmp / "j.json").write_text(json.dumps(dict(frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"), names=["person"],
                                                         depth=str(MODELS / "da3-small"), sam=str(MODELS / "sam31-mlx"), score=.4)))
-            r = subprocess.run([python, str(here.with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=900)
+            r = subprocess.run([python, str(here.with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
             if r.returncode:
                 raise RuntimeError(r.stderr.strip()[-400:])
             with np.load(tmp / "o.npz") as o:

@@ -18,10 +18,10 @@ def scene(d, video):
         raise ValueError("Invalid tracking format")
     w, h = map(int, d["tamanho"])
     fps, n = float(d["fps"]), int(d["quadros"])
-    if not (1 <= fps <= 99 and 0 < n <= 100000 and 1 <= w <= 30000 and 1 <= h <= 30000):
+    if not (1 <= fps <= 99 and n > 0 and 1 <= w <= 30000 and 1 <= h <= 30000):
         raise ValueError("Unsupported composition dimensions or timing")
     c = d["areas"].get("Camera")
-    if not c:
+    if not c or len(c.get("R", ())) != n:
         raise ValueError("Camera tracking required / Rastreie a câmera primeiro")
     r = np.asarray(c["R"], float).transpose(0, 2, 1)
     t = np.asarray(c.get("t", np.zeros((n, 3))), float)

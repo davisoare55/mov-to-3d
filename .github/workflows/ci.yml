@@ -40,3 +40,21 @@ jobs:
         with:
           enable-cache: false
       - run: scripts/audit.sh
+  windows:
+    name: Windows app and stream checks
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile both desktop entry points
+        shell: cmd
+        run: |
+          set "PATH=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319;%PATH%"
+          csc /nologo /target:winexe /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:MOV3D.exe App.cs || exit /b 1
+          csc /nologo /target:winexe /codepage:65001 /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll /out:SetupCheck.exe Setup.cs || exit /b 1
+      - run: node --test decoder.test.cjs

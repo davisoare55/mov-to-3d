@@ -12,7 +12,6 @@ import cv2
 import numpy as np
 
 FORMAT = 4
-MAX_FRAMES = 600
 MODELS = Path(os.environ.get("MOV_TO_3D_MODELS") or Path.home() / "Library/Application Support/MOVto3D/models").expanduser()
 QUALITY = {"leve": 960, "padrao": 1280, "maxima": 1920}
 FUNDO, ROSTO, MAO, CORPO = 0, 1, 2, 3
@@ -64,14 +63,15 @@ def load_frames(video, first, count, side, *, timing=False):
         fps = 30.
     raw = []
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    if count <= 0:
-        count = total - first
-    if count > MAX_FRAMES:
+    full = count == 0
+    if count < 0 or first < 0:
         cap.release()
-        raise ValueError(f"Trecho longo demais: use até {MAX_FRAMES} quadros por vez")
+        raise ValueError("Intervalo inválido")
+    if full:
+        count = max(0, total - first)
     cap.set(cv2.CAP_PROP_POS_FRAMES, first)
     frames, size, scale = [], None, 1.
-    for _ in range(count):
+    while full or len(frames) < count:
         ok, img = cap.read()
         if not ok:
             break
@@ -902,7 +902,7 @@ def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print
                 np.save(tmp / "k.npy", np.stack(imgs))
                 (tmp / "j.json").write_text(json.dumps(dict(job, frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"))))
                 r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")],
-                                   capture_output=True, text=True, timeout=1800)
+                                   capture_output=True, text=True, timeout=None)
                 if r.returncode:
                     raise RuntimeError(f"{label}: " + r.stderr.strip()[-400:])
                 with np.load(tmp / "o.npz") as z:

@@ -279,7 +279,7 @@ def _targets(self, context):
 class MOVTO3D_PG_areas(bpy.types.PropertyGroup):
     video: bpy.props.StringProperty(name="Vídeo", subtype="FILE_PATH", description="Vídeo a rastrear. Vazio usa o vídeo de fundo da câmera")
     first: bpy.props.IntProperty(name="Do quadro", default=1, min=1, description="Quadro do vídeo em que o trecho começa")
-    count: bpy.props.IntProperty(name="Quadros", default=90, min=3, max=600, description="Duração do trecho em quadros")
+    count: bpy.props.IntProperty(name="Quadros", default=0, min=0, description="0 até o fim, ou pelo menos 3 quadros")
     camera: bpy.props.BoolProperty(name="Câmera", default=True, description="Giro, zoom e deslocamento da câmera pelo cenário")
     rosto: bpy.props.BoolProperty(name="Rosto", default=True, description="Volume 3D do rosto em cada quadro")
     maos: bpy.props.BoolProperty(name="Mãos", default=True, description="Esqueleto 3D de cada mão")
@@ -328,7 +328,7 @@ def command(scene, output):
         cmd += ["--focal", str(cfg.focal)]
     for m in marks:
         f = m["f"] - cfg.first
-        if not 0 <= f < cfg.count:
+        if f < 0 or (cfg.count and f >= cfg.count):
             raise ValueError(f"A marca do quadro {m['f']} está fora do trecho")
         cmd += ["--superficie" if len(m["v"]) == 4 else "--ponto", f"{f}:" + ",".join(f"{v:.1f}" for v in m["v"])]
     return cmd, video
@@ -352,7 +352,7 @@ class MOVTO3D_OT_areas(bpy.types.Operator):
         self.output = Path(self.tmp.name) / "areas.json"
         try:
             cmd, self.video = command(context.scene, self.output)
-            self.job = Job(cmd, 1800)
+            self.job = Job(cmd, float("inf"))
         except (OSError, ValueError) as exc:
             self.tmp.cleanup()
             self.report({"ERROR"}, str(exc))

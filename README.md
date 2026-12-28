@@ -1,14 +1,8 @@
-# MOV to 3D
+# MOV.3D
 
-**Turn a single video into an editable Blender scene on your Mac.** Match the camera, track a prop by name and bring the motion into Blender as separate elements. Use the Mac app, the Blender add-on, the CLI or a local MCP server.
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-## Support
-
-MOV.3D is free and open source. [Join me on Patreon](https://www.patreon.com/c/emontagem) for free. You can also support development by subscribing to [LETR Pro](https://apps.apple.com/app/id6771157732), my animated captions app. You can also [report a tracking issue](https://github.com/davisoare55/mov-to-3d/issues) or contribute code.
-
-[![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)
+Local camera, body and object tracking from a single video. Windows is an unsigned preview with JSON output. Blender and After Effects exports are available on Mac.
 
 ## Demos
 
@@ -45,7 +39,7 @@ Creates a composition with the video, animated camera and zoom, and 3D nulls for
 - **Blender:** saves one editable `.blend` with the camera, tracks, body mesh and gaussians.
 - **Honest results:** every frame says whether a position was measured, detected, estimated or absent.
 
-Input formats include MOV, MP4 and M4V. Each run handles up to 600 frames.
+Input formats include MOV, MP4 and M4V.
 
 ## Quick start
 
@@ -143,9 +137,9 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 
 - **Distance of moving things:** a single camera cannot tell "small and near" from "large and far". Moving objects follow the image closely, but their depth can be well off.
 - **Scale is estimated.** Measure something real in the scene if you need true units.
-- Up to 600 frames per run.
+- Longer clips require more memory. Select a range if needed.
 - Blur, plain walls, reflections and pure zooms lower the quality. The result says so in its frame states and notes.
-- Mac with Apple silicon only.
+- The full engine requires Apple silicon. The Windows preview uses a separate tracker.
 
 ## Privacy
 
@@ -157,3 +151,10 @@ MOV to 3D processes video locally without an account, telemetry or footage uploa
 
 The code is [GPL-3.0-or-later](LICENSE). Models are not included and keep their own licences: the SAM licence, for example, allows commercial use but forbids military use. Credits are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
+## Support
+
+MOV.3D is free and open source. [Join me on Patreon](https://www.patreon.com/c/emontagem) for free. You can also support development by subscribing to [LETR Pro](https://apps.apple.com/app/id6771157732), my animated captions app. You can also [report a tracking issue](https://github.com/davisoare55/mov-to-3d/issues) or contribute code.
+
+[![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)

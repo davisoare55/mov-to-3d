@@ -15,7 +15,6 @@ QUALITY = {"light": "leve", "standard": "padrao", "maximum": "maxima"}
 FORMAT = "mov-to-3d-areas/1"
 OLD_FORMAT = "track-anything-areas/1"  # Results saved before the project was renamed.
 VIDEO = {".mp4", ".mov", ".m4v"}
-MAX_FRAMES = 600
 KEEP = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME", "BLENDER",
         "MOV_TO_3D_MODELS", "MOV_TO_3D_SAM31_PYTHON", "MOV_TO_3D_PYTHON")
 
@@ -68,8 +67,8 @@ def _numbers(row, count, what):
 def track_command(video, output, start_frame=0, frames=0, areas=("camera", "depth"), people=1, names=(), quality="light",
                   automatic=False, surfaces=(), points=(), focal_px=None, ground="auto"):
     """surfaces: [frame, x, y, width, height]; points: [frame, x, y]; frame 0 is the start of the range."""
-    if not 0 <= start_frame <= 10_000_000 or not 0 <= frames <= MAX_FRAMES or frames in (1, 2):
-        raise ValueError(f"Use 3 to {MAX_FRAMES} frames (0 reads to the end of a short video)")
+    if start_frame < 0 or frames < 0 or frames in (1, 2):
+        raise ValueError("Use at least 3 frames (0 reads to the end)")
     if not 1 <= people <= 6:
         raise ValueError("Use 1 to 6 people")
     if unknown := set(areas) - set(AREAS):
@@ -98,7 +97,7 @@ def track_command(video, output, start_frame=0, frames=0, areas=("camera", "dept
         cmd += ["--focal", f"{focal_px:g}"]
     for flag, rows, size, what in (("--superficie", surfaces, 4, "surface"), ("--ponto", points, 2, "point")):
         for frame, *row in rows:
-            if int(frame) != frame or not 0 <= frame < MAX_FRAMES:
+            if int(frame) != frame or frame < 0 or (frames and frame >= frames):
                 raise ValueError("Marks use whole frame numbers inside the range")
             cmd += [flag, f"{int(frame)}:" + ",".join(_numbers(row, size, what))]
     return cmd
@@ -124,7 +123,7 @@ def inspect_video(path):
     finally:
         cap.release()
     return dict(video=str(path), width=size[0], height=size[1], fps=round(fps, 3), frames=n, seconds=round(n / fps, 2),
-                max_frames_per_run=MAX_FRAMES)
+                max_frames_per_run=None)
 
 
 def summarize(path):

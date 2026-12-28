@@ -55,7 +55,7 @@ def build(jobs):
         video: Annotated[str, Field(description="Absolute path of an MP4, MOV or M4V inside an allowed folder")],
         areas: Annotated[list[Area], Field(description="What to solve. depth adds distances and scene points")] = ["camera", "depth"],
         start_frame: Annotated[int, Field(ge=0, description="First video frame, from 0")] = 0,
-        frames: Annotated[int, Field(ge=0, le=engine.MAX_FRAMES, description="Length in frames. 0 reads to the end of a short video")] = 0,
+        frames: Annotated[int, Field(ge=0, description="Length in frames. 0 reads to the end of the video")] = 0,
         names: Annotated[list[str], Field(max_length=20, description="Objects to find by name, such as cup or red car")] = [],
         people: Annotated[int, Field(ge=1, le=6)] = 1,
         quality: Literal["light", "standard", "maximum"] = "light",

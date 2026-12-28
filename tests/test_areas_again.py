@@ -75,3 +75,56 @@ class AgainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_recent_cut_does_not_block_new_shot():
+    grays, masks = film(range(20, 23))
+    obs, _ = trails(grays, masks, 1.)
+    out, done, _ = A.again(grays, masks, obs, 1., cuts=[12])
+    assert done == 1
+    assert np.isnan(out[:, 20:23]).all()
+    assert A.again(grays, masks, obs, 1., cuts=[21])[1] == 0
+
+
+def test_short_return_without_descriptors(monkeypatch):
+    grays, masks = film(range(20, 23))
+    obs, _ = trails(grays, masks, 1.)
+    monkeypatch.setattr(A, "move", lambda a, b: None)
+    out, done, _ = A.again(grays, masks, obs, 1.)
+    assert done == 1 and np.isnan(out[:, 20:23]).all()
+    ids = np.isfinite(out[:, 19, 0]) & np.isfinite(out[:, 23, 0])
+    transform = place(23) @ np.linalg.inv(np.vstack([place(19), [0, 0, 1]]))
+    expected = out[ids, 19] @ transform[:, :2].T + transform[:, 2]
+    assert ids.sum() >= 6
+    assert np.percentile(np.linalg.norm(out[ids, 23] - expected, axis=1), 95) < 1
+    assert A.again(grays, masks, obs, 1., cuts=[22])[1] == 0
+    grays[23:] = [255 - g for g in grays[23:]]
+    assert A.again(grays, masks, obs, 1.)[1] == 0
+
+
+def test_invalidated_reference_is_skipped(monkeypatch):
+    grays, masks = film(range(20, 23))
+    obs, _ = trails(grays, masks, 1.)
+    holes = A.breaks(obs)
+    ref, lost, back = holes[0]
+    obs[:, :lost + 1] = np.nan
+    monkeypatch.setattr(A, "breaks", lambda *_: [(ref, lost, back)])
+    out, done, total = A.again(grays, masks, obs, 1.)
+    assert (done, total) == (0, 1)
+    np.testing.assert_array_equal(out, obs)
+
+
+def test_hidden_projection_rotating_rigid_body():
+    poses = np.repeat(np.eye(4)[None], 5, axis=0)
+    poses[:, 2, 3] = 4
+    poses[1, :3, :3] = [[0, 0, -1], [0, 1, 0], [1, 0, 0]]
+    poses[2, 0, 3] = 1
+    poses[4, 0, 0] = -1
+    K = np.array([[100, 0, 50], [0, 100, 50], [0, 0, 1]])
+    flags = np.ones((5, 2), bool)
+    flags[0] = False
+    p = A.hidden_projection([[1, 0, 0], [0, 0, -5]], poses, K,
+                            [True, True, True, False, True], flags, (100, 100))
+    np.testing.assert_allclose(p[1, 0], [50, 50])
+    assert np.isnan(p[[0, 2, 3, 4]]).all()
+    assert np.isnan(p[:, 1]).all()

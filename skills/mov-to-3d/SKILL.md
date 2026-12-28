@@ -52,7 +52,7 @@ Leave out `--gaussians` when no gaussian scene was built.
 | A person | `camera depth face hands body` | `people`, 1 to 6 |
 | A moving 3D gaussian scene | `camera depth`, plus the person's areas | |
 
-One range has 3 to 600 frames. For a longer video, ask which part matters, or track it in ranges.
+Longer clips require more memory. Select a range if needed.
 
 ## Rules
 

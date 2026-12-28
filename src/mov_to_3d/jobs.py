@@ -15,7 +15,7 @@ STAGES = ("", "reading the video", "analysing the scene", "solving motion", "sav
 
 
 class Jobs:
-    def __init__(self, allowed, output, timeout=7200):
+    def __init__(self, allowed, output, timeout=None):
         self.allowed = [Path(p).expanduser().resolve(strict=True) for p in allowed]
         self.output = Path(output).expanduser().resolve()
         self.output.mkdir(parents=True, exist_ok=True, mode=0o700)
