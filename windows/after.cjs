@@ -67,7 +67,7 @@ function scene(d,info,video){
  const {w,h,fps,times}=info
  if(d.frames.length!==times.length)throw Error('O vídeo tem '+times.length+' quadros e o JSON tem '+d.frames.length+'. Escolha o vídeo que foi analisado.')
  // The analysis fits the picture inside the grid. Bounds are that area, so any shape keeps its own scale.
- const bounds=d.calibration?d.calibration.bounds:[0,0,W,H]
+ const bounds=d.calibration?d.calibration.bounds:[0,0,d.width||W,d.height||H]
  if(!vector(bounds,4)||!(bounds[2]>0&&bounds[3]>0))throw damaged()
  if(Math.abs(w*bounds[3]/(h*bounds[2])-1)>.004)throw Error('O vídeo tem outra proporção: '+w+' × '+h+'. Escolha o vídeo que foi analisado.')
  const duration=times.at(-1)+1/fps

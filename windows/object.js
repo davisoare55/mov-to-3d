@@ -1,26 +1,26 @@
 // Upright textured red cylinder on a static supporting plane. No metric scale.
-function redBody(rgb,stride){
- const bins=new Uint16Array(480), pts=[]
- for(let i=0;i<129600;i++){
+function redBody(rgb,stride,W=480){
+ const bins=new Uint16Array(W), pts=[]
+ for(let i=0;i<rgb.length/stride;i++){
   const j=i*stride
   if(rgb[j]-Math.max(rgb[j+1],rgb[j+2])>55){
-   bins[i%480]++;pts.push(i)
+   bins[i%W]++;pts.push(i)
   }
  }
  let peak=0
- for(let i=1;i<480;i++)if(bins[i]>bins[peak])peak=i
+ for(let i=1;i<W;i++)if(bins[i]>bins[peak])peak=i
  if(bins[peak]<8)return null
  let l=peak,r=peak
  while(l>1&&(bins[l-1]>=3||bins[l-2]>=5))l--
- while(r<478&&(bins[r+1]>=3||bins[r+2]>=5))r++
+ while(r<W-2&&(bins[r+1]>=3||bins[r+2]>=5))r++
  if(r-l<15)return null
- const rows=pts.filter(i=>i%480>=l&&i%480<=r).map(i=>Math.floor(i/480))
+ const rows=pts.filter(i=>i%W>=l&&i%W<=r).map(i=>Math.floor(i/W))
  if(rows.length<100)return null
  const top=rows[Math.floor(rows.length*.01)],bottom=rows[Math.floor(rows.length*.99)]
  if(bottom-top<.75*(r-l)||bottom-top>2.4*(r-l))return null
  return {x:(l+r+1)/2,y:(top+bottom+1)/2,r:(r-l+1)/2,b:bottom+.5}
 }
-function rigidObject(obs,tracks,cloud,frames,f,repair=false){
+function rigidObject(obs,tracks,cloud,frames,f,repair=false,cx=240,cy=135){
  const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0)
  const add=(a,b,s=1)=>a.map((x,i)=>x+s*b[i])
  const unit=a=>a.map(x=>x/Math.hypot(...a))
@@ -47,7 +47,7 @@ function rigidObject(obs,tracks,cloud,frames,f,repair=false){
  const first=obs[0]
  if(!first)return blank()
  const candidates=cloud.filter(([x,y,z])=>{
-  const u=240+f*x/z,v=135+f*y/z
+  const u=cx+f*x/z,v=cy+f*y/z
   return Math.abs(u-first.x)<8*first.r&&v>first.y&&v<first.b+1.6*first.r&&
     (Math.abs(u-first.x)>1.25*first.r||v>first.b)
  })
@@ -68,7 +68,7 @@ function rigidObject(obs,tracks,cloud,frames,f,repair=false){
   const cam=frames[i]
   if(!o||!cam)return null
   const {R,C}=cam
-  const ray=v=>[0,1,2].map(k=>R[k]*(o.x-240)/f+R[k+3]*(v-135)/f+R[k+6])
+  const ray=v=>[0,1,2].map(k=>R[k]*(o.x-cx)/f+R[k+3]*(v-cy)/f+R[k+6])
   const base=ray(o.b-o.r*Math.abs(dot(n,unit(ray(o.b)))))
   const depth=(d-dot(n,C))/dot(n,base)
   if(!(depth>0&&depth<10))return null
@@ -84,7 +84,7 @@ function rigidObject(obs,tracks,cloud,frames,f,repair=false){
   if(!s)return null
   const o=obs[i],{C,R}=frames[i]
   if(Math.abs(o.r*s.depth/f/radius-1)>.28)return null
-  const ray=[0,1,2].map(k=>R[k]*(o.x-240)/f+R[k+3]*(o.y-135)/f+R[k+6])
+  const ray=[0,1,2].map(k=>R[k]*(o.x-cx)/f+R[k+3]*(o.y-cy)/f+R[k+6])
   const z=(d+h-dot(n,C))/dot(n,ray)
   if(!(z>0&&Math.abs(z/s.depth-1)<.25))return null
   const angles=features.filter(t=>Math.abs(t[i][0]-o.x)<o.r*.96&&Math.abs(t[i][1]-o.y)<o.r)

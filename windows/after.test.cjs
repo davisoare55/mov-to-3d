@@ -173,6 +173,8 @@ test('bad inputs are refused',()=>{
  assert.throws(()=>scene(d,video(12,{w:1080,h:1920}),'x'),/outra proporção/)
  assert.throws(()=>scene({...d,calibration:calibration(9/16)},ok,'x'),/outra proporção/)
  assert.throws(()=>scene({...d,calibration:{}},ok,'x'),/danificado/)
+ // Results saved by the previous preview carry only the size of the analysis grid.
+ assert.equal(scene({...d,calibration:undefined,width:270,height:480},video(12,{w:1080,h:1920}),'x').zoom,d.f*4)
  assert.throws(()=>scene(d,video(12,{fps:'120'}),'x'),/não aceita/)
  assert.throws(()=>scene({...d,frames:d.frames.map(()=>null)},ok,'x'),/nenhum quadro/)
 })

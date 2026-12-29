@@ -2,7 +2,7 @@
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-Local camera, body and object tracking from a single video. In this source, Mac and Windows run the same engine and export to After Effects, Blender and Resolve Fusion. The Windows app is unsigned.
+Local camera, body and object tracking from a single video. Mac and Windows run the same engine and export to After Effects and Blender. The Windows studio also exports to Resolve Fusion. The Windows app is unsigned.
 
 ## Demos
 
@@ -26,7 +26,7 @@ The synthetic demo follows a cup for 90 frames. The camera and the cup line up i
 
 ## Editor exports
 
-Use **Export to Resolve Fusion…** on Mac, or **Fusion (.setting)** in the Windows full studio, for a `.setting` file with editable 2D paths and a visibility curve. Align the beginning of the tracked range to frame 0. Missing observations have zero visibility. Blender keeps the full 3D scene.
+Use **Fusion (.setting)** in the Windows full studio, or `mov-to-3d fusion` in the terminal, for a `.setting` file with editable 2D paths and a visibility curve. Align the beginning of the tracked range to frame 0. Missing observations have zero visibility. Blender keeps the full 3D scene.
 
 ### After Effects
 
@@ -47,7 +47,7 @@ Input formats include MOV, MP4, M4V, MKV, WebM, AVI, MTS, MXF and WMV on Windows
 
 ## Quick start
 
-Building the Mac app from source requires Apple silicon, macOS 15 or later, Apple Command Line Tools, [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 10 GB free. Blender 4.4 or newer is optional.
+You need a Mac with Apple silicon, Apple Command Line Tools, [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 10 GB free. Blender 4.4 or newer is optional.
 
 ```bash
 git clone https://github.com/davisoare55/mov-to-3d.git
@@ -143,7 +143,7 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 - **Scale is estimated.** Measure something real in the scene if you need true units.
 - Longer clips require more memory. Select a range if needed.
 - Blur, plain walls, reflections and pure zooms lower the quality. The result says so in its frame states and notes.
-- **Windows:** the installer opens a light tracker that needs no download. **Open the full studio** downloads the same engine used on Mac. Without an NVIDIA card it runs on the processor and is much slower, so start with short ranges. It was tested on the processor only. NVIDIA support is included but not yet tested on a real card.
+- **Windows:** the installer opens a light tracker that needs no download. **Open the full studio** downloads the same engine used on Mac. Without an NVIDIA card it runs on the processor and is much slower, so start with short ranges. NVIDIA support was tested on an RTX 5060 with 8 GB. AMD and Intel cards are not tested yet.
 
 ## Privacy
 
