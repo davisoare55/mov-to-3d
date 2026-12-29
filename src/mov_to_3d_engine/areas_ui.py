@@ -10,7 +10,7 @@ import tempfile
 import bpy
 from mathutils import Matrix, Vector
 
-from .areas_place import place
+from .areas_place import physical_rigid_pose, place
 from .jobs import Job, engine_root, worker_python
 
 HAND = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10), (10, 11), (11, 12), (9, 13),
@@ -18,7 +18,36 @@ HAND = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), 
 TIPS = {0: "punho", 4: "polegar", 8: "indicador", 12: "médio", 16: "anelar", 20: "mínimo"}
 
 
-def key(obj, path, frames, values, step=False):
+def curves_of(action):
+    if getattr(action, "layers", None):
+        return [c for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves]
+    return list(action.fcurves)
+
+
+def moments(data, clip_fps):
+    """Lugar de cada quadro na linha do tempo do Blender, que toca o vídeo em passo fixo. None quando o passo já é fixo."""
+    t = (data.get("tempo") or {}).get("segundos") or []
+    first = data["primeiro_quadro"]
+    if len(t) != data["quadros"] or not clip_fps > 0:
+        return None
+    at = [1 + s * clip_fps for s in t]
+    if any(b <= a for a, b in zip(at, at[1:])) or max(abs(x - first - 1 - i) for i, x in enumerate(at)) < .5:
+        return None
+    return {first + 1 + i: x for i, x in enumerate(at)}
+
+
+def retime(actions, at):
+    """Vídeo de passo variável: leva cada chave ao instante real do seu quadro."""
+    for action in actions:
+        for c in curves_of(action):
+            co = [0.] * (2 * len(c.keyframe_points))
+            c.keyframe_points.foreach_get("co", co)
+            co[::2] = [at.get(round(f), f) for f in co[::2]]
+            c.keyframe_points.foreach_set("co", co)
+            c.update()
+
+
+def key(obj, path, frames, values, step=False, breaks=()):
     """Grava uma curva inteira de uma vez. values: lista de números ou de vetores."""
     rows = [v if hasattr(v, "__len__") else (v,) for v in values]
     obj.keyframe_insert(path, frame=frames[0])
@@ -34,15 +63,15 @@ def key(obj, path, frames, values, step=False):
         c.keyframe_points.clear()
         c.keyframe_points.add(len(frames))
         c.keyframe_points.foreach_set("co", [x for f, v in zip(frames, rows) for x in (f, v[i])])
-        for k in c.keyframe_points:
-            k.interpolation = "CONSTANT" if step else "LINEAR"
+        for frame, k in zip(frames, c.keyframe_points):
+            k.interpolation = "CONSTANT" if step or frame + 1 in breaks else "LINEAR"
         c.update()
 
 
 def measured(obj, frames, state):
-    """Propriedade animada: 1 = medido, 0.5 = só detectado, 0 = estimado. Ausente some da vista."""
+    """Propriedade animada: 1 = medido, 0.75 = retomado, 0.5 = detecção, 0 = estimado. Ausente some da vista."""
     obj["medido"] = 1.
-    key(obj, '["medido"]', frames, [dict(estimada=0., ausente=0., detectada=.5).get(s, 1.) for s in state], step=True)
+    key(obj, '["medido"]', frames, [dict(medida=1., textura=1., marcada=1., recuperada=.75, detectada=.5, reobservada=.5).get(s, 0.) for s in state], step=True)
     if "ausente" in state:
         key(obj, "hide_viewport", frames, [s == "ausente" for s in state], step=True)
 
@@ -124,6 +153,8 @@ def montar(path, video=None, scene=None):
     areas, n = data["areas"], data["quadros"]
     w, h = data["tamanho"]
     frames = [data["primeiro_quadro"] + 1 + i for i in range(n)]
+    old = set(bpy.data.actions)
+    clip = None
     name = Path(video).stem[:30] if video else Path(path).stem
     group = bpy.data.collections.new(f"Áreas | {name}")
     scene.collection.children.link(group)
@@ -145,14 +176,23 @@ def montar(path, video=None, scene=None):
         o.hide_render = True    # guia de rastreio, não aparece no render
         return o
 
-    def pose(o, a):
+    breaks = {frames[i] for i in data.get("cortes", ()) if 0 <= i < n}
+
+    def pose(o, a, physical=False):
+        first, m = int(a.get("inicio") or 0), len(a["estado"])
+        fr = frames[first:first + m]
+        rotation, translation = physical_rigid_pose(a, zoom[first:first + m]) if physical else (a["R"], a["t"])
         o.rotation_mode = "QUATERNION"
-        key(o, "location", frames, a["t"])
-        key(o, "rotation_quaternion", frames, quats(a["R"]))
+        key(o, "location", fr, translation, breaks=breaks)
+        key(o, "rotation_quaternion", fr, quats(rotation), breaks=breaks)
         size = a.get("tamanho_quadro")
         if size:
-            key(o, "scale", frames, [(k, k, k) for k in size])
-        measured(o, frames, a["estado"])
+            key(o, "scale", fr, [(k, k, k) for k in size], breaks=breaks)
+        measured(o, fr, a["estado"])
+        if m < n:
+            available = set(fr)
+            absent = {f for f, st in zip(fr, a["estado"]) if st == "ausente"}
+            key(o, "hide_viewport", frames, [f not in available or f in absent for f in frames], step=True)
 
     root = add(f"Raiz | {name}", size=.1)
     root.rotation_euler.x = math.pi / 2
@@ -201,6 +241,7 @@ def montar(path, video=None, scene=None):
         if m < n:
             key(body, "hide_viewport", frames, [not first <= i < first + m for i in range(n)], step=True)
 
+    rigid_space = None
     for label, a in areas.items():
         kind = a["tipo"]
         title = label.replace("_", " ")
@@ -230,19 +271,40 @@ def montar(path, video=None, scene=None):
             pts = [p for p in a["pontos"] if all(v == v and abs(v) < 1e3 for v in p)]
             shape(title, pts, parent=static)
         elif kind == "objeto" and "R" in a:
-            o = shape(title, a["pontos"], parent=space)
-            pose(o, a)
+            solid = a.get("geometria") or {}
+            if solid and rigid_space is None:
+                rigid_space = add(f"Espaço rígido | {name}", parent=cam, size=.02)
+                rigid_space.rotation_euler.x = math.pi
+            o = shape(title, solid.get("vertices") or a["pontos"], faces=solid.get("faces", ()),
+                      parent=rigid_space if solid else space)
+            pose(o, a, physical=bool(solid))
             o["ta_area"] = 1
+            if solid:
+                o["geometria"] = solid["metodo"]
+                o["geometria_estimada"] = solid.get("estimada", True)
         elif kind == "objeto" and "pontos_vivos" in a:
             live = a["pontos_vivos"]
-            mid = [[sorted(p[k] for p in f)[len(f) // 2] for k in range(3)] for f in live]
+            first, m = int(a.get("inicio") or 0), len(live)
+            fr = frames[first:first + m]
+            if not fr:
+                continue
+            mask = a.get("visivel") or [[True] * len(row) for row in live]
+            visible = [[pt for pt, ok in zip(row, flags) if ok] for row, flags in zip(live, mask)]
+            mid = a.get("centro") or [[sorted(p[k] for p in row)[len(row) // 2] for k in range(3)]
+                                      if row else [0., 0., 0.] for row in visible]
             o = add(f"{title} centro", parent=space, size=.03, shape="CUBE")
-            key(o, "location", frames, mid)
-            measured(o, frames, a["estado"])
+            key(o, "location", fr, mid, breaks=breaks)
+            measured(o, fr, a["estado"])
             o["ta_area"] = 1
             for j in range(0, len(live[0]), max(1, len(live[0]) // 16)):
+                usable = {f: row[j] for f, row, flags, st in zip(fr, live, mask, a["estado"])
+                          if flags[j] and st != "ausente"}
+                if not usable:
+                    continue
                 e = add(f"{title} ponto {j}", parent=space, size=.006, shape="SPHERE")
-                key(e, "location", frames, [f[j] for f in live])
+                key(e, "location", list(usable), list(usable.values()), step=True)
+                key(e, "hide_viewport", frames, [f not in usable for f in frames], step=True)
+                key(e, "hide_render", frames, [f not in usable for f in frames], step=True)
         elif kind == "objeto":
             o = add(title, parent=space, size=.03, shape="CUBE")
             key(o, "location", frames, a["centro"])
@@ -253,7 +315,8 @@ def montar(path, video=None, scene=None):
         bg = cam_data.background_images.new()
         bg.source, bg.clip, bg.alpha = "MOVIE_CLIP", clip, 1
         cam_data.show_background_images = True
-    if scene.camera is None:
+    ours = scene.camera is None
+    if ours:
         scene.camera = cam
         r = scene.render
         r.resolution_x, r.resolution_y, r.resolution_percentage = int(w), int(h), 100
@@ -266,6 +329,16 @@ def montar(path, video=None, scene=None):
     if info:
         src=Path(path).with_name(Path(info["arquivo"]).name)
         mhr_rig(src,scene,add,shape,cam,frames)
+    at = moments(data, clip.fps if clip else data["fps"])
+    if at:
+        retime([a for a in bpy.data.actions if a not in old], at)
+        if ours:
+            if clip:
+                scene.render.fps = max(1, round(clip.fps))
+                scene.render.fps_base = scene.render.fps / clip.fps
+            scene.frame_end = math.ceil(at[frames[-1]])
+            scene.frame_set(frames[0])
+    group["instantes"] = [at[f] for f in frames] if at else frames
     group["resultado"] = str(path)
     return group, cam
 

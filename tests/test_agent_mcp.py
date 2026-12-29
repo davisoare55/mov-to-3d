@@ -10,7 +10,7 @@ from mcp.client import Client
 
 
 def test_agent_conversation(clips, fake_engine, tmp_path):
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "MOV_TO_3D_PYTHON")}
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "MOV_TO_3D_PYTHON", "PYTHONPATH") if k in os.environ}
     server = StdioServerParameters(command=sys.executable, env=env, args=[
         "-m", "mov_to_3d", "mcp", "--allow", str(clips), "--output", str(tmp_path / "out")])
 
@@ -21,7 +21,7 @@ def test_agent_conversation(clips, fake_engine, tmp_path):
                 return r.is_error, r.content[0].text if r.is_error else json.loads(r.content[0].text)
 
             tools = {t.name: t for t in (await c.list_tools()).tools}
-            assert len(tools) == 10 and all(t.description and t.annotations for t in tools.values())
+            assert len(tools) == 11 and "export_compositor" in tools and all(t.description and t.annotations for t in tools.values())
             assert {n for n, t in tools.items() if t.annotations.read_only_hint} == {
                 "check_setup", "inspect_video", "get_job", "list_jobs", "get_summary", "read_track"}
             clip = str(clips / "clip.mp4")

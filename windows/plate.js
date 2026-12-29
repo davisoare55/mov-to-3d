@@ -1,5 +1,5 @@
 // Marker layout in plate units. Pose is camera-relative.
-function plate(cv,rgb,stride){
+function plate(cv,rgb,stride,f=432){
  const sums=Array.from({length:4},()=>[0,0,0])
  for(let i=0;i<129600;i++){
   const r=rgb[i*stride],g=rgb[i*stride+1],b=rgb[i*stride+2]
@@ -15,12 +15,12 @@ function plate(cv,rgb,stride){
  try{
   const layout=[-.8,-.5,0,.8,-.5,0,.8,.5,0,-.8,.5,0]
   const r=mat(),t=mat(),rot=mat()
-  if(!cv.solvePnP(mat(4,1,cv.CV_64FC3,layout),mat(4,1,cv.CV_64FC2,observed.flat()),mat(3,3,cv.CV_64F,[432,0,240,0,432,135,0,0,1]),mat(),r,t))return missing
+  if(!cv.solvePnP(mat(4,1,cv.CV_64FC3,layout),mat(4,1,cv.CV_64FC2,observed.flat()),mat(3,3,cv.CV_64F,[f,0,240,0,f,135,0,0,1]),mat(),r,t))return missing
   cv.Rodrigues(r,rot)
   const R=Array.from(rot.data64F),T=Array.from(t.data64F)
   const error=Math.max(...observed.map(([u,v],i)=>{
    const [x,y,z]=T.map((a,k)=>a+R[3*k]*layout[3*i]+R[3*k+1]*layout[3*i+1])
-   return z<=0?Infinity:Math.hypot(432*x/z+240-u,432*y/z+135-v)
+   return z<=0?Infinity:Math.hypot(f*x/z+240-u,f*y/z+135-v)
   }))
   return error<2?{observed,estimated:{R,t:T},status:'estimated'}:missing
  }finally{mats.forEach(m=>m.delete())}

@@ -24,19 +24,17 @@ def cloud(k=300, seed=0):
                 color=r.uniform(.1, .9, (k, 3)), opacity=r.uniform(.3, .9, k))
 
 
-def test_placa_igual_a_referencia():
-    cam = camera()
-    view, scene = L.Views(cam, "mps"), L.Scene(cloud(), None, "mps")
+def test_mesma_imagem_e_gradiente_em_qualquer_placa():
+    """O Windows (NVIDIA ou processador) precisa desenhar e aprender igual ao Metal do Mac."""
     out = []
-    for paint in (L.draw, L.draw_slow):
-        for v in scene.p.values():
-            v.grad = None
-        image, cover = paint(view, 2, *scene.at(2))
-        (image * torch.linspace(0, 1, 64, device="mps")[None, :, None]).sum().backward()
-        out.append((image.detach().cpu().numpy(), {k: v.grad.cpu().numpy().ravel() for k, v in scene.p.items()}))
-    assert np.abs(out[0][0] - out[1][0]).max() < .05
-    for k in out[0][1]:
-        assert np.corrcoef(out[0][1][k], out[1][1][k])[0, 1] > .99, k
+    for dev in ("mps", "cpu"):
+        view, scene = L.Views(camera(), dev), L.Scene(cloud(3000), None, dev)
+        image, cover = L.draw(view, 2, *scene.at(2))
+        (image * torch.linspace(0, 1, 64, device=dev)[None, :, None] + cover[..., None]).sum().backward()
+        weight = L.draw(view, 2, *(x.detach() for x in scene.at(2)), weight=True)
+        out.append(dict({k: v.grad.cpu().numpy() for k, v in scene.p.items()}, imagem=image.detach().cpu().numpy(), peso=weight.cpu().numpy()))
+    for k, a in out[0].items():
+        assert np.abs(a - out[1][k]).max() <= 2e-4 * max(1., np.abs(a).max()), k
 
 
 def test_media_7x7_e_gradiente():

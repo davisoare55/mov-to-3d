@@ -76,3 +76,48 @@ def test_timeout_stops_the_engine(clips, fake_engine, tmp_path):
     j = Jobs([clips], tmp_path / "out", timeout=.3)
     assert finish(j, j.track(str(clips / "clip.mp4"), names=["slow"])["job_id"])["state"] == "timed out"
     assert j.process.poll() is not None
+
+
+
+def test_export_commands_use_the_selected_job_and_preserve_prior_files(jobs, clips, monkeypatch):
+    import sys
+    from pathlib import Path
+    job = jobs.track(str(clips / "clip.mp4"))["job_id"]
+    assert finish(jobs, job)["state"] == "done"
+    folder = jobs.folder(job)
+    source = folder / "areas.json"
+    result = json.loads(source.read_text())
+    result["areas"]["Camera"]["zoom"] = [1.] * 3
+    result["areas"]["Marker"] = {"tipo": "objeto", "estado": ["medida", "ausente", "medida"], "centro": [[0., 0., 2.]] * 3}
+    source.write_text(json.dumps(result))
+    monkeypatch.setenv("MOV_TO_3D_PYTHON", sys.executable)
+    with pytest.raises(ValueError):
+        jobs.compositor(job, "../../invalid")
+    for editor, suffix in (("after", ".jsx"), ("fusion", ".setting")):
+        jobs.compositor(job, editor)
+        info = finish(jobs, job)
+        assert info["state"] == "done" and info["step"] == editor
+        path = Path(info["files"][editor])
+        assert path == folder / ("scene" + suffix)
+        content = path.read_text()
+        assert "Marker" in content
+        with pytest.raises(ValueError, match="already exists"):
+            jobs.compositor(job, editor)
+        assert path.read_text() == content
+    assert set(info["files"]) == {"result", "after", "fusion"}
+
+
+def test_interrupted_job_or_substituted_input_never_exports(jobs, clips):
+    job = jobs.track(str(clips / "clip.mp4"))["job_id"]
+    assert finish(jobs, job)["state"] == "done"
+    folder, record = jobs.folder(job), jobs.record(job)
+    jobs.write(folder, dict(record, state="running"))
+    with pytest.raises(ValueError, match="finish successfully"):
+        jobs.compositor(job, "fusion")
+    jobs.write(folder, record)
+    source = folder / "areas.json"
+    source.rename(folder / "external")
+    source.symlink_to(folder / "external")
+    with pytest.raises(ValueError, match="no tracking result"):
+        jobs.compositor(job, "after")
+    assert "result" not in jobs.describe(job)["files"]

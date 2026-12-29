@@ -155,3 +155,96 @@ def test_band_depth_matches_dense_with_dropouts_and_outliers(monkeypatch):
     dense = T.distance(refs, grow, here)
     np.testing.assert_allclose(fast, dense, rtol=0, atol=1e-8)
     assert T.distance(np.full_like(refs, np.nan), grow, here) is None
+
+
+def test_shot_limits_stop_propagation_on_both_sides(monkeypatch):
+    from types import SimpleNamespace
+    import torch
+
+    def state(*args):
+        return {"cached_features": {}, "frames_tracked_per_obj": {}, "output_dict_per_obj": {}}
+
+    class Model:
+        device = SimpleNamespace(type="cpu")
+
+        def add_new_mask(self, cache, f, *args):
+            cache["output_dict_per_obj"][0] = {"non_cond_frame_outputs": {}}
+
+        def propagate_in_video(self, cache, start_frame_idx, max_frame_num_to_track, reverse):
+            step = -1 if reverse else 1
+            for d in range(max_frame_num_to_track + 1):
+                f = start_frame_idx + d * step
+                assert 4 <= f < 10
+                cache["output_dict_per_obj"][0]["non_cond_frame_outputs"][f] = {"object_score_logits": torch.tensor(10.)}
+                yield f, None, torch.ones((1, 1, 8, 8))
+
+    monkeypatch.setattr(T.D, "new_state", state)
+    mask = np.zeros((90, 140), bool)
+    mask[25:65, 20:80] = True
+    monkeypatch.setattr(T.D.Window, "paste", lambda self, f, *args: mask)
+    frames = [np.full((*mask.shape, 3), 55, np.uint8)] * 16
+    for start in (4, 6, 9):
+        masks, _, _ = T.pursue(Model(), frames, {}, (start, mask), cuts=[4, 10, 15])
+        assert sorted(masks) == list(range(4, 10))
+    assert T.shot_bounds(7, 20, [13, -2, 6, 7, 35]) == (7, 13)
+    assert T.shot_bounds(0, 1, [0, 1]) == (0, 1)
+
+
+def test_same_texture_after_a_cut_never_inherits_points_or_a_gap():
+    gray = np.random.default_rng(2).integers(0, 256, (80, 100), dtype=np.uint8)
+    masks = np.ones((21, *gray.shape), bool)
+    tracks, seeds = T.trails([gray] * 21, masks, 1, cuts=[7, 14])
+    assert set(seeds) >= {0, 7, 14}
+    for track, frame in zip(tracks, seeds):
+        assert np.all(np.flatnonzero(np.isfinite(track[:, 0])) // 7 == frame // 7)
+    seen = np.ones(21, bool)
+    seen[5:7] = seen[13:15] = seen[17:19] = False
+    states = T.bridge(["medida"] * 21, seen, cuts=[7, 14])
+    assert states[5:7] == states[13:15] == ["ausente"] * 2
+    assert states[17:19] == ["estimada"] * 2
+
+
+def test_track_reseeds_after_every_cut_including_short_scenes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    detection = found(*[(5, 21, 3, 24)] * 4)
+    detection["frames"] = np.array([1, 5, 11, 16])
+    detection["obj"][:, 0] = np.arange(4)
+    frames = list(np.random.default_rng(4).integers(20, 220, (18, 40, 40, 3), dtype=np.uint8))
+    calls = []
+
+    def pursue(model, images, candidates, seed, taken, cuts, *args, **kwargs):
+        f, mask = seed
+        a, b = T.shot_bounds(f, len(images), cuts)
+        calls.append((a, b))
+        return {i: mask for i in range(a, b)}, {f: 1.}, [f]
+
+    monkeypatch.setattr(T, "pursue", pursue)
+    monkeypatch.setattr(T.D, "predictor", lambda _: SimpleNamespace())
+    for _ in range(2):
+        rows, _ = T.track(frames, [("can", detection)], tmp_path, many=1, cuts=[10, 15])
+        assert sorted(calls) == [(0, 10), (10, 15), (15, 18)]
+        assert len(rows) == 3
+        assert np.all(np.stack([r["tem"] for r in rows]).sum(0) == 1)
+
+
+def test_foot_mask_that_jumps_to_the_other_foot_is_split_by_side(tmp_path):
+    from areas_target import own_foot
+    n, P = 24, np.zeros((24, 33, 2))
+    P[:, [27, 29, 31]] = [30, 40]
+    P[:, [28, 30, 32]] = [70, 40]
+    both = {s: np.zeros((n, 60, 100), bool) for s in (30, 70)}
+    for x, m in both.items():
+        m[:, 38:46, x - 5:x + 5] = True
+    row = lambda m: dict(nome="foot", m=m, tem=m.any((1, 2)), conferencia=np.array([[4, .9], [20, .8]]), recorte=dict(arquivo="a", parte="m0", lados=[100, 60]))
+    good = [row(both[30]), row(both[70])]
+    assert own_foot(good, P) is good                        # quem não troca fica como está
+    jump = both[30].copy()
+    jump[11:] = both[70][11:]
+    jump[11] |= both[30][11]                                # no cruzamento pegou os dois
+    a, b = own_foot([row(jump)], P, cache=tmp_path)
+    assert a["tem"][:11].all() and not a["tem"][12:].any() and not (a["m"] & both[70]).any()
+    assert b["tem"][12:].all() and not b["tem"][:11].any() and not (b["m"] & both[30]).any()
+    assert a["conferencia"].tolist() == [[4, .9]] and b["conferencia"].tolist() == [[20, .8]]
+    assert (tmp_path / a["recorte"]["arquivo"]).is_file()
+    cut = own_foot([row(jump)], P, cuts=(11,), cache=tmp_path)
+    assert len(cut) == 1                                    # troca num corte já é outro plano

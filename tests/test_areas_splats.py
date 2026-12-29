@@ -89,3 +89,11 @@ def test_light_is_opt_in(tmp_path,monkeypatch):
     A.export("v",src,out,tmp_path,light=True)
     A.export("v",src,out,tmp_path)
     assert seen==[True,True,False,False]
+
+
+def test_late_actor_across_cut(tmp_path):
+    d=json.loads(setup(tmp_path)[0].read_text())
+    d["areas"]["Corpo"]=dict(inicio=3,pontos2d=[[[i,i]] for i in range(3,8)],
+        distancia_malha=dict(quadros=[3,4,5],meio=[2]*3,frente=[1]*3))
+    assert A.segment(d,0,4)["pessoa"]["pontos2d"]==[[],[],[],[[3,3]]]
+    assert A.segment(d,4,8)["pessoa"]["pontos2d"][0]==[[4,4]]

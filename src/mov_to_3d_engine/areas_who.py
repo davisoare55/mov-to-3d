@@ -8,6 +8,8 @@ apagado antes da leitura 3D. Sem essa mistura nada muda.
 import cv2
 import numpy as np
 
+from areas_clip import seek
+
 HEAD, ARMS = np.arange(11), np.arange(13, 23)
 SIDE = 512                  # lado maior da imagem do fluxo
 MORE = .35                  # folga da caixa para a parte que não aparece
@@ -99,7 +101,7 @@ def alone(video, data, found):
     g = SIDE / max(size)
     small = tuple(round(v * g) for v in size)
     cap, gray = cv2.VideoCapture(str(video)), []
-    cap.set(cv2.CAP_PROP_POS_FRAMES, int(data["first"]))
+    seek(cap, data["first"], video)
     while len(gray) < n:
         ok, frame = cap.read()
         if not ok:

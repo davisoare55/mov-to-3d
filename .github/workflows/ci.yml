@@ -25,8 +25,10 @@ jobs:
         run: uv sync --locked
         env:
           SAM2_BUILD_CUDA: "0"
-      - run: uv run --no-sync ruff check src scripts tests examples
+      - run: uv run --no-sync ruff check src scripts tests examples app/prepare_bundle.py
       - run: uv run --no-sync pytest -q
+        env:
+          MOV3D_TEST_SWIFT: "1"
       - run: app/build.sh
   audit:
     name: Known vulnerabilities
@@ -55,6 +57,25 @@ jobs:
         shell: cmd
         run: |
           set "PATH=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319;%PATH%"
-          csc /nologo /target:winexe /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:MOV3D.exe App.cs || exit /b 1
-          csc /nologo /target:winexe /codepage:65001 /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll /out:SetupCheck.exe Setup.cs || exit /b 1
-      - run: node --test decoder.test.cjs
+          csc /nologo /target:winexe /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /win32icon:MOV3D.ico /out:MOV3D.exe Start.cs App.cs || exit /b 1
+          csc /nologo /target:winexe /codepage:65001 /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll /win32icon:MOV3D.ico /out:SetupCheck.exe Setup.cs || exit /b 1
+      - name: Verify the same OpenCV.js build as the Windows installer
+        shell: python
+        run: |
+          import base64, hashlib, io, tarfile, urllib.request
+          from pathlib import Path
+          url = "https://registry.npmjs.org/@techstark/opencv-js/-/opencv-js-5.0.0-release.1.tgz"
+          with urllib.request.urlopen(url, timeout=45) as stream:
+              body = stream.read(20 * 1024 * 1024)
+          expected = "PIm+eB0MFtieXoNC2GRao0dv/02sehG+Nv2nSW5D6pQm6J/4WqvDHm0RyoqOmGYQm67jdGiaOdIeTShCY3PIUg=="
+          if hashlib.sha512(body).digest() != base64.b64decode(expected):
+              raise SystemExit("Unexpected OpenCV package")
+          with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as package:
+              code = package.extractfile("package/dist/opencv.js").read()
+          if hashlib.sha256(code).hexdigest() != "b873c8211421da7b9bf41ae157a923f05a46a0b8d3e5904c44c6f3ad6d39a1bd":
+              raise SystemExit("Unexpected OpenCV runtime")
+          with Path("cv.js").open("xb") as dst:
+              dst.write(code)
+      - run: node --test decoder.test.cjs long.test.cjs tracking.test.cjs after.test.cjs
+        env:
+          MOV3D_REQUIRE_CV: "1"

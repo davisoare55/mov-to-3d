@@ -14,7 +14,7 @@ scene = bpy.context.scene
 scene.name = "MOV to 3D"
 group, camera = montar(result, video, scene)
 if pack:
-    montar_gaussianos(pack, group, list(range(scene.frame_start, scene.frame_end + 1)))
+    montar_gaussianos(pack, group, list(group["instantes"]))
 assert scene.camera and len(group.objects) > 1
 bpy.ops.wm.save_as_mainfile(filepath=dest, compress=True, relative_remap=False)
 print("TA_SCENE_OK")

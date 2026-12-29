@@ -105,7 +105,8 @@ def to_contract(area, zoom, center):
     if "erro_px" in out:
         out["erro_px"] = [None if e is None else float(e * k) for e, k in zip(out["erro_px"], z)]
     if "pontos2d" in out:       # de volta aos pixels do vídeo
-        out["pontos2d"] = center + (np.asarray(out["pontos2d"], float) - center) * z[:, None, None]
+        uv = np.asarray(out["pontos2d"], float)
+        out["pontos2d"] = center + (uv - center) * z.reshape((-1,) + (1,) * (uv.ndim - 1))
     if "normal" in out:
         out["normal"] = np.array(out["normal"], float)
         out["normal"][:, 2] *= z

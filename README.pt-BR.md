@@ -2,7 +2,7 @@
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Windows é uma prévia sem assinatura, com saída JSON. As exportações para Blender e After Effects estão no Mac.
+Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Neste código, Mac e Windows usam o mesmo motor e exportam para After Effects, Blender e Fusion do Resolve. O app do Windows não tem assinatura.
 
 ## Demos
 
@@ -24,11 +24,15 @@ Abra cada prévia em MP4. A trajetória da bola inclui posições estimadas. [Mi
 
 A demonstração usa um [vídeo sintético de 90 quadros](examples/demo.mp4). Veja [os limites de precisão](#limites) antes de usar as distâncias em uma composição.
 
-## After Effects
+## Exportação para editores
+
+Escolha **Exportar para Fusion do Resolve…** no Mac, ou **Fusion (.setting)** no estúdio completo do Windows, para gerar um arquivo `.setting` com trajetórias 2D editáveis e curva de visibilidade. Alinhe o início do trecho rastreado ao quadro 0. Quadros sem observação têm visibilidade zero. O Blender recebe a cena 3D completa.
+
+### After Effects
 
 Rastreie a câmera e escolha **Exportar tracking para After Effects…**. No After Effects, abra **Arquivo → Scripts → Executar arquivo de script…** e selecione o JSX gerado. Mantenha o vídeo original disponível. O script inclui o caminho local do vídeo. Execute apenas scripts de confiança.
 
-A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para pontos e objetos com trajetórias da duração do trecho. Marcadores indicam mudanças de estado do rastreio. A escala é estimada. Para malhas e gaussianos, use o Blender.
+A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para pontos e objetos, inclusive com trajetórias parciais. Marcadores indicam mudanças de estado do rastreio. A escala é estimada. Para malhas e gaussianos, use o Blender.
 
 ## O que faz
 
@@ -41,7 +45,7 @@ A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para po
 
 ## Como começar
 
-É preciso um Mac com chip Apple, [uv](https://docs.astral.sh/uv/getting-started/installation/) e cerca de 10 GB livres. O Blender 4.4 ou mais novo é opcional.
+Para compilar o app do Mac, use um Mac com chip Apple, macOS 15 ou posterior, ferramentas de linha de comando da Apple, [uv](https://docs.astral.sh/uv/getting-started/installation/) e cerca de 10 GB livres. O Blender 4.4 ou mais novo é opcional.
 
 ```bash
 git clone https://github.com/davisoare55/mov-to-3d.git
@@ -88,10 +92,11 @@ Para testar, libere apenas a pasta `examples` e peça ao agente que inspecione `
 - Uma câmera só não mede tamanho real. A escala é estimada.
 - A distância de objetos em movimento pode errar bastante, mesmo quando o rastreio na imagem está certo. No vídeo de demonstração, o copo ficou cerca de 55 cm fora do lugar em 3D, e o erro mediano da câmera foi de 0,09 cm.
 - A duração depende da memória disponível.
+- **Windows:** o instalador abre um rastreio leve, que não precisa de download. **Abrir o estúdio completo** baixa o mesmo motor usado no Mac. Sem placa NVIDIA ele usa o processador e demora bem mais, então comece por trechos curtos. Foi testado só no processador. O suporte a NVIDIA está incluído, mas ainda não foi testado em uma placa real.
 
 ## Privacidade e licença
 
-O MOV to 3D processa os vídeos no Mac, sem conta, telemetria ou envio de imagens. Confira a privacidade do seu cliente de IA, que pode enviar nomes de arquivos e registros ao provedor. O código é [GPL-3.0-or-later](LICENSE). Os modelos têm licenças próprias e não vêm junto.
+O MOV to 3D processa os vídeos no seu computador, sem conta, telemetria ou envio de imagens. Confira a privacidade do seu cliente de IA, que pode enviar nomes de arquivos e registros ao provedor. O código é [GPL-3.0-or-later](LICENSE). Os modelos têm licenças próprias e não vêm junto.
 
 [Relate problemas ou sugira melhorias](https://github.com/davisoare55/mov-to-3d/issues/new/choose). Para falhas de segurança, use o [canal privado](SECURITY.md). Veja também o [guia de contribuição](CONTRIBUTING.md) e a [lista de evidências da OpenSSF](docs/best-practices.md).
 

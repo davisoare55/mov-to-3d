@@ -22,6 +22,9 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
+import areas_host
+from areas_clip import seek
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 WIDTH = 640
 WORKERS = os.cpu_count() or 4   # todos os núcleos; a ordem dos resultados não muda
@@ -145,13 +148,13 @@ def look(result, video, frames, cache, log):
     path = Path(cache) / f"gaussians-{digest(images, keys.tolist())}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
-        python = os.environ.get("MOV_TO_3D_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
+        python = str(areas_host.vision_python())
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             np.save(tmp / "k.npy", images)
             (tmp / "j.json").write_text(json.dumps(dict(frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"), names=["person"],
                                                         depth=str(MODELS / "da3-small"), sam=str(MODELS / "sam31-mlx"), score=.4)))
-            r = subprocess.run([python, str(here.with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
+            r = subprocess.run([python, str(here.with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None, env=areas_host.vision_env())
             if r.returncode:
                 raise RuntimeError(r.stderr.strip()[-400:])
             with np.load(tmp / "o.npz") as o:
@@ -801,7 +804,7 @@ def build(video, result, cache, log=print, step=4, recover_color=False):
     if result["cortes"]:
         raise ValueError("Este protótipo aceita uma tomada por vez")
     cap = cv2.VideoCapture(str(video))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+    seek(cap, first, video)
     frames = []
     try:
         while len(frames) < n:
@@ -868,7 +871,7 @@ def main(argv=None):
     p.add_argument("video"); p.add_argument("areas"); p.add_argument("saida")
     p.add_argument("--recuperar-cor",action="store_true",help="experimental, usa cor para preencher lacunas de identificação")
     p.add_argument("--passo", type=int, default=4, help="distância em pixels entre gaussians, no lado maior de até 640")
-    p.add_argument("--cache", default=str(Path.home() / "Library/Caches/MOVto3D"))
+    p.add_argument("--cache", default=str(areas_host.cache()))
     p.add_argument("--previa", action="store_true", help="grava também previa.mp4 com o vídeo e a reconstrução lado a lado")
     a = p.parse_args(argv)
     result = json.loads(Path(a.areas).read_text())

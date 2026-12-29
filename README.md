@@ -2,7 +2,7 @@
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-Local camera, body and object tracking from a single video. Windows is an unsigned preview with JSON output. Blender and After Effects exports are available on Mac.
+Local camera, body and object tracking from a single video. In this source, Mac and Windows run the same engine and export to After Effects, Blender and Resolve Fusion. The Windows app is unsigned.
 
 ## Demos
 
@@ -24,11 +24,15 @@ Select a preview for the MP4. The ball trajectory includes estimated positions. 
 
 The synthetic demo follows a cup for 90 frames. The camera and the cup line up in the image, but the cup’s depth is off by about 55 cm. [See the measurements](#how-accurate-is-it) or [download the clip](examples/demo.mp4).
 
-## After Effects
+## Editor exports
+
+Use **Export to Resolve Fusion…** on Mac, or **Fusion (.setting)** in the Windows full studio, for a `.setting` file with editable 2D paths and a visibility curve. Align the beginning of the tracked range to frame 0. Missing observations have zero visibility. Blender keeps the full 3D scene.
+
+### After Effects
 
 Track the camera, then choose **Export tracking to After Effects…**. In After Effects use **File → Scripts → Run Script File…** and select the generated JSX. Keep the original video available. The script references its local path. Only run scripts you trust.
 
-Creates a composition with the video, animated camera and zoom, and 3D nulls for full-length point and object tracks. Markers show tracking state changes. Scale is estimated. Meshes and Gaussian splats remain available through Blender.
+Creates a composition with the video, animated camera and zoom, and 3D nulls for point and object tracks, including partial tracks. Markers show tracking state changes. Scale is estimated. Meshes and Gaussian splats remain available through Blender.
 
 ## What it does
 
@@ -39,11 +43,11 @@ Creates a composition with the video, animated camera and zoom, and 3D nulls for
 - **Blender:** saves one editable `.blend` with the camera, tracks, body mesh and gaussians.
 - **Honest results:** every frame says whether a position was measured, detected, estimated or absent.
 
-Input formats include MOV, MP4 and M4V.
+Input formats include MOV, MP4, M4V, MKV, WebM, AVI, MTS, MXF and WMV on Windows. The Mac app reads what macOS plays: MOV, MP4 and M4V.
 
 ## Quick start
 
-You need a Mac with Apple silicon, [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 10 GB free. Blender 4.4 or newer is optional.
+Building the Mac app from source requires Apple silicon, macOS 15 or later, Apple Command Line Tools, [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 10 GB free. Blender 4.4 or newer is optional.
 
 ```bash
 git clone https://github.com/davisoare55/mov-to-3d.git
@@ -139,7 +143,7 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 - **Scale is estimated.** Measure something real in the scene if you need true units.
 - Longer clips require more memory. Select a range if needed.
 - Blur, plain walls, reflections and pure zooms lower the quality. The result says so in its frame states and notes.
-- The full engine requires Apple silicon. The Windows preview uses a separate tracker.
+- **Windows:** the installer opens a light tracker that needs no download. **Open the full studio** downloads the same engine used on Mac. Without an NVIDIA card it runs on the processor and is much slower, so start with short ranges. It was tested on the processor only. NVIDIA support is included but not yet tested on a real card.
 
 ## Privacy
 

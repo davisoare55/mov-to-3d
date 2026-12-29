@@ -11,7 +11,7 @@ processApi.spawn=(bin,args,opts)=>{
  assert.equal(args[args.indexOf('-protocol_whitelist')+1],'file')
  const p=new EventEmitter()
  p.stdout=Readable.from((async function*(){
-   const frame=Buffer.alloc(480*270)
+   const frame=Buffer.alloc(480*270*3)
    if(mode==='partial'){yield frame.subarray(0,7);return}
    if(mode==='failed')return
    for(let i=0;i<625;i++){const data=Buffer.alloc(frame.length,i%251);yield data.subarray(0,21);yield data.subarray(21)}
@@ -31,6 +31,10 @@ async function read(kind,stop){
  }
  return n
 }
+test('luma keeps grays and follows the usual weights',()=>{
+ for(let v=0;v<256;v++)assert.equal(decode.luma(Buffer.from([v,v,v]))[0],v)
+ assert.deepEqual([...decode.luma(Buffer.from([255,0,0,0,255,0,0,0,255]))],[77,149,29])
+})
 test('EOF, cancellation, retry and bad decoder output',{timeout:15000},async()=>{
  assert.equal(await read('full',12),12)
  for(const kind of ['failed','partial'])await assert.rejects(read(kind),/Video read failed/)

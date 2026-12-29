@@ -6,12 +6,13 @@ que acompanha o alvo. A janela dá resolução a alvos distantes e deixa a conta
 Quando o alvo some, o quadro fica sem máscara: nada é inventado.
 """
 from collections import OrderedDict
-import contextlib
 import os
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+import areas_host
 
 os.environ.setdefault("TQDM_DISABLE", "1")     # a barra do SAM 2 enche o registro do Studio
 
@@ -21,16 +22,47 @@ RECALL = 4          # conferências mais próximas que o rastreador relê a cada
 LOST = 12           # quadros sem ver o alvo até desistir de um trecho auxiliar
 
 
+class Brisk:
+    """torch.nn.functional com a atenção em 16 bits: na NVIDIA é a única forma que usa o caminho rápido da placa.
+
+    Um terço a menos de tempo por quadro. A máscara muda menos do que com um nível de ruído na imagem.
+    """
+
+    def __init__(self, plain):
+        self.plain = plain
+
+    def __getattr__(self, name):
+        return getattr(self.plain, name)
+
+    def scaled_dot_product_attention(self, q, k, v, *rest, **more):
+        import torch
+        if q.device.type != "cuda" or q.dtype != torch.float32:
+            return self.plain.scaled_dot_product_attention(q, k, v, *rest, **more)
+        return self.plain.scaled_dot_product_attention(q.half(), k.half(), v.half(), *rest, **more).float()
+
+
+def brisk():
+    """Liga a atenção rápida só dentro do SAM 2; o resto do PyTorch fica como está."""
+    from sam2.modeling.backbones import hieradet
+    from sam2.modeling.sam import transformer
+    for part in (hieradet, transformer):
+        if not isinstance(part.F, Brisk):
+            part.F = Brisk(part.F)
+
+
 def predictor(folder, device=None):
-    import torch
     from hydra import initialize_config_module
     from hydra.core.global_hydra import GlobalHydra
     from sam2.build_sam import build_sam2_video_predictor
     if not GlobalHydra.instance().is_initialized():
         initialize_config_module("sam2", version_base="1.2")
-    device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
+    device = device or areas_host.device()
+    if str(device).startswith("cuda"):
+        brisk()
     model = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_t.yaml", str(Path(folder) / "sam2.1_hiera_tiny.pt"),
                                       device=device, hydra_overrides_extra=[f"++model.image_size={SIDE}"])
+    # SAM2's optional connected-component extension is not built here: without it every frame throws and skips the step.
+    model.fill_hole_area = 0
     model.max_cond_frames_in_attn = RECALL      # sem teto, cada conferência deixa todos os quadros seguintes mais lentos
     return model
 
@@ -125,7 +157,7 @@ def follow(model, frames, anchors, lo, hi, tick=lambda: None):
     if not anchors:
         return masks, scores
     window = Window(frames, anchors)
-    ctx = torch.autocast("mps", enabled=False) if model.device.type == "mps" else contextlib.nullcontext()
+    ctx = areas_host.exact(model.device.type)
     with torch.inference_mode(), ctx:
         state = new_state(model, Lazy(window, hi))
         for f, m in anchors.items():

@@ -99,3 +99,33 @@ def test_time_gap_and_manual_motion():
     classify(r,{"pin":"fixo"})
     A.changing_targets(r)
     assert "movel_desde" not in a["fixo"][0]
+
+
+def test_extra_tracks_after_split_keep_unique_ids(monkeypatch):
+    """O take real parou aqui: pontos novos entravam sem identificação própria."""
+    import areas_solve as S
+    d,c,l=setup_scene()
+    d["seed"]=np.zeros(len(d["cls"]))
+    train,hold=A.split(d)
+    ids=train["indice_original"]
+    c["X"],c["d"]=c["X"][ids],np.ones((len(ids),48))
+    X=np.array([[.01,.02,2.],[.05,.01,2.1]])
+    extra=l.project(X[:,None]+c["t"])
+    monkeypatch.setattr(S,"solve_travel",lambda D,*a,start,**k:dict(c,X=np.r_[c["X"],X],d=np.ones(D["tracks"].shape[:2])))
+    cam,data=S.reinforce(train,l,None,c,extra)
+    assert len(data["indice_original"])==len(data["tracks"])==len(data["cls"])
+    assert len(set(data["indice_original"]))==len(data["tracks"]) and data["indice_original"][-1]==-2
+    rows,_=A.classify_tracks(data,cam,l,np.arange(48))
+    assert rows[-1]["trilha"]==-2 and rows[-1]["estado"]=="fixo"
+    assert len(train["indice_original"])==len(ids)
+
+
+def test_relinked_tracks_drop_old_numbering():
+    from areas_link import merge
+    d,c,l=setup_scene()
+    train,_=A.split(d)
+    out=merge(dict(train,n=48),train["tracks"][:40].copy())
+    assert len(out["tracks"])>len(train["indice_original"]) and "indice_original" not in out
+    cam=dict(c,X=np.full((len(out["tracks"]),3),np.nan))
+    rows,_=A.classify_tracks(out,cam,l,np.arange(48))
+    assert len({r["trilha"] for r in rows})==len(rows)==len(out["tracks"])

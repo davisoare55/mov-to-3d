@@ -5,7 +5,7 @@ using System.Diagnostics;
 using System.Windows.Forms;
 using System.Security.Cryptography;
 using Microsoft.Win32;
-[assembly: AssemblyVersion("0.2.1.5")]
+[assembly: AssemblyVersion("0.5.0.6")]
 class Setup {
  static string hash(Stream s){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(s));}
  static bool valid(string dest){
@@ -17,13 +17,14 @@ class Setup {
  return true;
  }
  [STAThread] static int Main(string[] args){
- bool quiet=args.Length==1&&args[0]=="/quiet";
+ bool quiet=Array.IndexOf(args,"/quiet")>=0;string folder=Array.Find(args,a=>a.StartsWith("/dir=",StringComparison.OrdinalIgnoreCase));
  try{
  if(!Environment.Is64BitOperatingSystem || Convert.ToInt32(Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full","Release",0))<528040)throw new Exception("Use Windows 11 com .NET Framework 4.8 ou superior. Verifique o Windows Update.");
  string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MOV3D");
  Directory.CreateDirectory(root);
+ if(folder!=null&&Path.IsPathRooted(folder.Substring(5)))File.WriteAllText(Path.Combine(root,"folder.txt"),folder.Substring(5));
  using(var guard=File.Open(Path.Combine(root,"install.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None)){
- string dest=Path.Combine(root,"Build5");
+ string dest=Path.Combine(root,"Build6QA");
  if(!valid(dest)){
  if(Directory.Exists(dest))dest+="-"+Assembly.GetExecutingAssembly().ManifestModule.ModuleVersionId.ToString("N");
  if(!valid(dest)){
@@ -40,7 +41,7 @@ class Setup {
  if(!quiet){
  try{
  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
- dynamic link=shell.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"MOV.3D Build 5.lnk"));
+ dynamic link=shell.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"MOV.3D.lnk"));
  link.TargetPath=app;link.WorkingDirectory=dest;link.Save();
  }catch{Process.Start("explorer.exe","\""+dest+"\"");}
  Process.Start(new ProcessStartInfo(app){WorkingDirectory=dest});

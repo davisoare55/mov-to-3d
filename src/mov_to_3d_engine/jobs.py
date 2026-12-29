@@ -90,4 +90,4 @@ def engine_root():
 def worker_python(configured=""):
     """Explicit interpreter, or the engine environment created by scripts/setup.sh."""
     import shutil
-    return shutil.which(configured or os.environ.get("MOV_TO_3D_PYTHON") or str(engine_root() / ".venv/bin/python"))
+    return shutil.which(configured or os.environ.get("MOV_TO_3D_PYTHON") or str(engine_root() / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")))
