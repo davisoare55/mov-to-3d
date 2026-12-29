@@ -24,7 +24,8 @@ OLD_FORMAT = "track-anything-areas/1"  # Results saved before the project was re
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".ts", ".mpg", ".mpeg", ".mxf", ".wmv", ".flv", ".3gp", ".vob"}
 JOINTS = dict(corpo=("nariz", "ombro", "cotovelo", "punho", "quadril", "joelho", "tornozelo"),
               mao=("punho", "polegar", "indicador", "medio", "anelar", "minimo"))
-KEEP = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME", "BLENDER",
+# LD_LIBRARY_PATH: some Linux machines only find the NVIDIA driver through it. Without it the work falls to the processor.
+KEEP = ("PATH", "LD_LIBRARY_PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME", "BLENDER",
         "MOV_TO_3D_HOME", "MOV_TO_3D_MODELS", "MOV_TO_3D_SAM31_PYTHON", "MOV_TO_3D_PYTHON",
         "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "USERNAME",
         "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "PROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")

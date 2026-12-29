@@ -69,10 +69,9 @@ def depth_lens(frames, folder, group=26):
     import mlx.core as mx
     from mlx_cv.models.depth_anything_v3 import DA3MultiViewConfig, DepthAnythingV3MultiView
     import areas_cpu
-    import areas_host
     model = DepthAnythingV3MultiView.from_pretrained(str(folder), config=DA3MultiViewConfig.small())
     areas_cpu.dense(model)
-    if areas_host.WINDOWS and not areas_cpu.active():
+    if sys.platform != "darwin" and not areas_cpu.active():
         slim(model)
     h, w = frames.shape[1:3]
     k = 504 / max(h, w)
@@ -150,12 +149,12 @@ def name_lens(frames, names, folder, score, only=None):
 
 
 def names_nvidia(job):
-    """No Windows com NVIDIA a identificação roda em PyTorch: mesmo modelo, sem estourar a memória da placa."""
+    """No Windows e no Linux com NVIDIA a identificação roda em PyTorch: mesmo modelo, sem estourar a memória da placa."""
     import subprocess
     import tempfile
     import areas_host
     python = areas_host.python(Path(__file__).resolve().parents[2] / ".venv")
-    if not areas_host.WINDOWS or not python.is_file():
+    if sys.platform == "darwin" or not python.is_file():
         return None
     with tempfile.TemporaryDirectory() as tmp:
         ask, answer = Path(tmp) / "j.json", Path(tmp) / "o.npz"

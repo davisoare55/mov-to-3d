@@ -49,6 +49,11 @@ def test_environment_hides_callers_secrets(monkeypatch):
     assert "AWS_SECRET_ACCESS_KEY" not in env and "PYTHONPATH" not in env and env["HF_HUB_OFFLINE"] == "1"
 
 
+def test_environment_keeps_the_way_to_the_linux_driver(monkeypatch):
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/usr/lib64-nvidia")
+    assert engine.environment()["LD_LIBRARY_PATH"] == "/usr/lib64-nvidia"
+
+
 def test_outputs_never_replace_files(tmp_path):
     taken = tmp_path / "a.json"
     taken.touch()

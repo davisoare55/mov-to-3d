@@ -646,6 +646,9 @@ class Map:
         self.even()
 
 
+ENOUGH = 15     # nota mínima do quadro inicial
+
+
 def first(E, look, marks, hands):
     """Quadros bons para começar: peça inteira, longe das mãos e cheia de detalhes."""
     free = [f for f in marks.uv if E.whole[f] > .985 and not (f in hands and hands[f].any())]
@@ -662,7 +665,7 @@ def shared_axis(candidates, Rc, tc, cuts):
     """
     from itertools import product
     top = max(candidates, key=lambda item: item[0], default=None)
-    if top is None or top[0] < 15:
+    if top is None or top[0] < ENOUGH:
         return top
     shots = np.searchsorted(cuts, np.arange(len(Rc)), side="right")
     choices = {}
@@ -699,9 +702,19 @@ def shared_axis(candidates, Rc, tc, cuts):
 
 def outset(E, look, marks, a, hands, Rc, tc, z, cuts):
     """Escolhe o quadro inicial e a leitura do contorno (para perto ou para longe) que os outros confirmam."""
-    candidates = []
     ranked = first(E, look, marks, hands)
-    seeds = []
+    candidates = begin_from(ranked, E, look, marks, a, Rc, tc, z, cuts)
+    if max((c[0] for c in candidates), default=0) < ENOUGH:
+        # Clipe curto com a mão sempre por perto: os poucos quadros livres não bastam. A mão já está fora do
+        # contorno e da estampa, então os quadros com ela também servem; a mesma nota decide se valem.
+        rest = [f for f in marks.uv if E.whole[f] > .985 and f not in ranked]
+        candidates += begin_from(sorted(rest, key=lambda f: -len(marks.uv[f])), E, look, marks, a, Rc, tc, z, cuts)
+    return shared_axis(candidates, Rc, tc, cuts)
+
+
+def begin_from(ranked, E, look, marks, a, Rc, tc, z, cuts):
+    """Até três quadros iniciais, afastados entre si, cada um com a nota que os outros quadros lhe dão."""
+    candidates, seeds = [], []
     for f in ranked:
         if all(abs(f-g) >= 12 for g in seeds):
             seeds.append(f)
@@ -721,7 +734,7 @@ def outset(E, look, marks, a, hands, Rc, tc, z, cuts):
             candidates.append((note, f, R, t))
             if len(seen) == 3:
                 break
-    return shared_axis(candidates, Rc, tc, cuts)
+    return candidates
 
 
 def finish(m, a, tc, cuts, rounds=9):
@@ -807,7 +820,7 @@ def solve_round(row, lens, z, camera=None, cuts=(), log=None, tell=None):
     if not base:
         return None
     best = outset(E, look, marks, a, hands, Rc, tc, z, cuts)
-    if best is None or best[0] < 15:
+    if best is None or best[0] < ENOUGH:
         return None
     _, f0, R, t = best
     guess = float(z[f0] / t[2])
