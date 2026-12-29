@@ -292,7 +292,7 @@ def changing_targets(result):
         times=int(a.get("inicio",0))+np.arange(len(p))
         valid=np.isin(a["estado"],GOOD)
         if "centro" in a and a["tipo"]=="objeto":
-            valid=np.isin(times,[int(b[0]) for b in a.get("caixas",[])])
+            valid &= np.isin(times,[int(b[0]) for b in a.get("caixas",[])])
         for row in a["fixo"]:
             if row.get("forcado") or row.get("ancorado") or row.get("textura_fixa"):
                 continue

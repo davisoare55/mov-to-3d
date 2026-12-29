@@ -67,20 +67,44 @@ def read(frames, m, tick=lambda: None):
         return {f: v for part in pool.map(some, [todo[i::4] for i in range(4)]) for f, v in part.items()}
 
 
-def read_mac(frames, m, tick=lambda: None):
-    """Segunda leitura, com o leitor de mãos do próprio macOS: só 2D, mas firme em mão borrada ou enfaixada.
-
-    Devolve quadro, pontos (21, na ordem do primeiro leitor) e confiança. Vazio fora do Mac.
-    """
-    none = dict(af=np.zeros(0, int), ap=np.zeros((0, 21, 2)), ac=np.zeros((0, 21)))
+def apple():
+    """Leitor de mãos do próprio macOS: recorte -> [(21 pontos de 0 a 1, confiança)]. None fora do Mac."""
     try:
         import objc
         import Vision
         from Foundation import NSData
     except ImportError:
-        return none
+        return None
     names = [getattr(Vision, "VNHumanHandPoseObservationJointName" + s) for s in
              ["Wrist"] + [a + b for a, bs in (("Thumb", ("CMC", "MP", "IP", "Tip")), *((x, ("MCP", "PIP", "DIP", "Tip")) for x in ("Index", "Middle", "Ring", "Little"))) for b in bs]]
+
+    def look(im):
+        out = []
+        with objc.autorelease_pool():
+            ask = Vision.VNDetectHumanHandPoseRequest.alloc().init()
+            ask.setMaximumHandCount_(2)
+            raw = cv2.imencode(".bmp", im)[1].tobytes()
+            Vision.VNImageRequestHandler.alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)), None).performRequests_error_([ask], None)
+            for o in ask.results() or []:
+                q = [o.recognizedPointForJointName_error_(j, None)[0] for j in names]
+                q = np.array([[v.x(), 1 - v.y(), v.confidence()] if v is not None else [0, 0, 0] for v in q])
+                out.append((q[:, :2], q[:, 2]))
+        return out
+    return look
+
+
+def read_mac(frames, m, tick=lambda: None):
+    """Segunda leitura: só 2D, mas firme em mão borrada ou enfaixada. No Mac, o leitor do sistema; fora dele, o RTMPose.
+
+    Devolve quadro, pontos (21, na ordem do primeiro leitor) e confiança. Vazio sem nenhum dos dois.
+    """
+    import areas_second as second
+    none = dict(af=np.zeros(0, int), ap=np.zeros((0, 21, 2)), ac=np.zeros((0, 21)))
+    look, zooms, crew = apple(), (1.6, 2.5), os.cpu_count() or 4
+    if look is None:
+        if not second.there(second.HAND):
+            return none
+        look, zooms, crew = lambda im: [second.hand(im)], (1.25, 1.6), 2     # a rede já usa vários núcleos
     n, h, w = m.shape
 
     def one(f):
@@ -90,29 +114,22 @@ def read_mac(frames, m, tick=lambda: None):
         if max(a, b) < 24:
             return rows
         near = cv2.dilate(m[f].astype(np.uint8), np.ones((5, 5), np.uint8))
-        for k, turn in [(k, a) for k in (1.6, 2.5) for a in (0, 90, 180, 270)] + [(k, a) for k in (1.25, 1.6, 2, 3.2) for a in range(30, 360, 60)]:
+        for k, turn in [(k, a) for k in zooms for a in (0, 90, 180, 270)] + [(k, a) for k in (1.25, 1.6, 2, 3.2) for a in range(30, 360, 60)]:
             if len(rows) >= 2 and turn % 90 or len(rows) >= 6:      # já leu o bastante
                 break
             M = cv2.getRotationMatrix2D((x + a / 2, y + b / 2), turn, SEE / (k * max(a, b)))
             M[:, 2] += SEE / 2 - np.array([x + a / 2, y + b / 2])
             im = cv2.warpAffine(frames[f], M, (SEE, SEE), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-            with objc.autorelease_pool():
-                ask = Vision.VNDetectHumanHandPoseRequest.alloc().init()
-                ask.setMaximumHandCount_(2)
-                raw = cv2.imencode(".bmp", im)[1].tobytes()
-                Vision.VNImageRequestHandler.alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)), None).performRequests_error_([ask], None)
-                for o in ask.results() or []:
-                    q = [o.recognizedPointForJointName_error_(j, None)[0] for j in names]
-                    q = np.array([[v.x(), 1 - v.y(), v.confidence()] if v is not None else [0, 0, 0] for v in q])
-                    p, c = (q[:, :2] * SEE - M[:, 2]) @ np.linalg.inv(M[:, :2]).T, q[:, 2]
-                    i = p.round().astype(int)
-                    on = (c > .2) & ((i >= 0) & (i < [w, h])).all(1)
-                    if (c[PALM] > .2).sum() >= 4 and on.sum() >= 6 and near[i[on, 1], i[on, 0]].mean() > .55 and np.ptp(p[c > .2], 0).max() > .5 * max(a, b):
-                        rows.append((f, p, c))
+            for q, c in look(im):
+                p = (q * SEE - M[:, 2]) @ np.linalg.inv(M[:, :2]).T
+                i = p.round().astype(int)
+                on = (c > .2) & ((i >= 0) & (i < [w, h])).all(1)
+                if (c[PALM] > .2).sum() >= 4 and on.sum() >= 6 and near[i[on, 1], i[on, 0]].mean() > .55 and np.ptp(p[c > .2], 0).max() > .5 * max(a, b):
+                    rows.append((f, p, c))
         return rows
 
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+    with ThreadPoolExecutor(crew) as pool:
         rows = [r for part in pool.map(one, np.flatnonzero(m.any((1, 2)))) for r in part]
     return dict(af=np.array([r[0] for r in rows], int), ap=np.stack([r[1] for r in rows]), ac=np.stack([r[2] for r in rows])) if rows else none
 
@@ -131,7 +148,11 @@ def once(frames, m, cache, log=print):
     path = Path(cache) / f"palma-{digest('3', len(frames), np.stack(frames[::61])[:, ::8, ::8], np.packbits(m))}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
-        z = save_part(path, dict(pack(read(frames, m)), **read_mac(frames, m)))
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(1) as pool:         # dois leitores que não dependem um do outro
+            other = pool.submit(read_mac, frames, m)
+            z = pack(read(frames, m))
+            z = save_part(path, dict(z, **other.result()))
         log(f"mão: {len(np.unique(z['f']))} quadros lidos pelo esqueleto")
     return z
 
@@ -200,7 +221,9 @@ class Pad:
 
 def flat_poses(lens, C, p):
     """As duas poses possíveis da palma a partir de um esqueleto só 2D: uma folha vista de longe pode estar virada para lá ou para cá."""
-    k = np.isfinite(p[:, 0])
+    k = np.isfinite(p).all(1)
+    if k.sum() < 4:
+        return []
     B = Pad(C).B
     Q = (C - C[k].mean(0)) @ B.T
     try:
@@ -273,12 +296,22 @@ def route(lens, C, seen, uv, lado, tem, reach=None, wrist=None, spare=None):
             return
         ok = seen["ac"][j] > .2
         p = np.where(ok[..., None], uv(f, seen["ap"][j]), np.nan)
+        usable = np.isfinite(p).all(2).sum(1) >= 4
+        if not usable.any():
+            return
+        p, j = p[usable], j[usable]
         size = np.median(np.max(np.nanmax(p, 1) - np.nanmin(p, 1), 1))
+        if not np.isfinite(size) or size <= 1e-6:
+            return
         with np.errstate(all="ignore"):
             d = np.nan_to_num(np.linalg.norm(p[:, None] - p[None], axis=-1)[..., PALM]).max(-1) / size
         for i in range(len(j)):
             near = d[i] < .15
-            pal = p[i, PALM] if near.sum() < 2 else np.nanmedian(p[near][:, PALM], 0)
+            pal = p[i, PALM].copy()
+            if near.sum() >= 2:
+                votes = p[near][:, PALM]
+                supported = np.isfinite(votes).all(2).any(0)
+                pal[supported] = np.nanmedian(votes[:, supported], 0)
             for R, t, off in flat_poses(lens, C, pal):
                 yield option(f, 2 * near.sum(), 2 * len(j), off / size, pal, R, t)
 
@@ -509,7 +542,7 @@ def held(row, others, camera=None):
     m, n = row["m"], len(row["m"])
     out, best = np.full(n, np.nan), 0
     for o, area in others:
-        if area.get("movimento") != "rigido" or o["nome"] in HEADS:     # encostar na cabeça não é segurar um objeto
+        if area.get("movimento") != "rigido" or o["nome"] in HEADS | NAMES | {"arm","foot","person","leg","body"}:
             continue
         t, ok = np.asarray(area["t"], float), np.array([s == "medida" for s in area["estado"]])
         if ok.sum() < 10:
@@ -639,7 +672,8 @@ def solve_grip(row, lens, cuts=(), log=None, near=None, slack=.08):
         good = np.array(good)
         sure = (known & (good < 6)) | (good >= 8)
         joint = np.full(n, np.nan)
-        joint[known] = np.nanmedian(bones[:, known], 0)
+        measured_joint = known & np.isfinite(bones).any(0)
+        joint[measured_joint] = np.nanmedian(bones[:, measured_joint], 0)
         how = ["textura" if g >= 6 else "esqueleto" if k_ else "ligacao" for g, k_ in zip(good, known)]
         err = [e_ if h == "textura" else round(float(b), 3) if h == "esqueleto" and np.isfinite(b) else None for e_, h, b in zip(err, how, joint)]
         uvw = lens.project(np.einsum("tij,pj->pti", R, pad.C) + t)

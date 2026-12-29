@@ -45,6 +45,8 @@ def sane(lens, C, on, box, state, shot, reach=7, ratio=1.5):
 
 def firm(a, lens, row, log=print):
     """Troca R, t e centro do alvo, só com ganho provado. Alvo sem giro conhecido, como o orgânico, só anda. Devolve o relatório ou None."""
+    if a.get("forma_rigida") == "esfera":
+        return None  # os vértices da guia e a textura não mediram o giro
     from areas_solve import rigid_bundle
     solid = a.get("movimento") == "rigido" and all(k in a for k in ("R", "t", "pontos"))
     if "centro" not in a or not solid and a.get("movimento") != "posicao":
@@ -84,9 +86,14 @@ def firm(a, lens, row, log=print):
     inner = (whole > 0)[1:-1] & (shot[2:] == shot[:-2])
     if not inner.any():
         return None
+    from areas_quality import classes
+    direct = np.array([s == "medidos" for s in classes(a)]) & on
+    inner &= direct[:-2] & direct[1:-1] & direct[2:]
+    if direct.sum() < 3 or not inner.any():
+        return None
     e0 = miss(lens, R, C, O[test], size)
     shake = lambda c: float(np.linalg.norm(np.diff(c, 2, axis=0), axis=1)[inner].mean())
-    off = lambda c: float(np.nanmedian(np.linalg.norm(lens.project(c[on]) - box[on], axis=1)))
+    off = lambda c: float(np.nanmedian(np.linalg.norm(lens.project(c[direct]) - box[direct], axis=1)))
     X, w = lift(lens, R, C, O[~test], size), np.ones((~test).sum())
     s0, b0, best, tried = shake(C), off(C), None, []
     for px, far in HOLD:
@@ -98,13 +105,13 @@ def firm(a, lens, row, log=print):
             continue
         R1[~on], C1[~on] = R[~on], C[~on]
         e1 = miss(lens, R1, C1, O[test], size)
-        both = np.isfinite(e0 + e1)
+        both = np.isfinite(e0 + e1) & direct[None, :]
         if both.sum() < 50:
             return None
         a0, a1 = (np.percentile(e[both], [50, 90]) for e in (e0, e1))
         s1, b1 = shake(C1), off(C1)
         # O contorno também precisa continuar no lugar.
-        good = a1[0] <= 1.02 * a0[0] and a1[1] <= 1.02 * a0[1] and s1 <= 1.1 * s0 and (a1[0] < .95 * a0[0] or s1 < .8 * s0) and b1 - b0 <= .02 * wide
+        good = a1[0] <= 1.02 * a0[0] and a1[1] <= 1.02 * a0[1] and s1 <= 1.1 * s0 and (a1[0] < .95 * a0[0] or s1 < .8 * s0) and b1 - b0 <= min(.02 * wide, max(1., .1 * b0))
         tried.append((not good, a1[0] / a0[0] + a1[1] / a0[1] + max(b1 - b0, 0) / (.02 * wide) / 4, len(tried)))
         if best is None or tried[-1] == min(tried):
             best = R1, C1, dict(pontos_px=[round(float(a0[0]), 2), round(float(a1[0]), 2)], pontos_p90_px=[round(float(a0[1]), 2), round(float(a1[1]), 2)],

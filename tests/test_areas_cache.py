@@ -142,6 +142,7 @@ def test_decoder_released_on_failure(tmp_path,monkeypatch):
     released=[]
     class Failed:
         def set(self,*args): pass
+        def get(self,*args): return 0
         def read(self): return False,None
         def release(self): released.append(True)
     monkeypatch.setenv("MOV_TO_3D_SAM31_PYTHON",sys.executable)

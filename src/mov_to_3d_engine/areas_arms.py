@@ -21,7 +21,13 @@ class Arm:
         with np.errstate(all="ignore"):
             P, W = body * scale, world[..., :2]
             ok = np.where(score > SURE, 1., np.nan)[..., None]
-            spread = lambda a: np.sqrt(np.nanvar(a * ok, 1).sum(-1))
+            def spread(a):
+                valid = np.isfinite(a * ok).all(-1)
+                enough = valid.sum(1)>=2
+                out = np.full(len(a),np.nan)
+                if enough.any():
+                    out[enough] = np.sqrt(np.nanvar(a[enough] * ok[enough],1).sum(-1))
+                return out
             self.length = HAND * spread(P) / spread(W)
             self.wrist, self.elbow = P[:, wr], P[:, el]
             way = P[:, list(tips)].mean(1) - self.wrist
@@ -36,7 +42,7 @@ class Arm:
             self.known = (score[:, wr] > SOME) & (score[:, el] > SOME) & np.isfinite(self.length) & (self.length > 6)
             self.sure = self.known & (score[:, wr] > SURE) & inside     # inside: a mão esperada está no quadro
         # Sem ver o corpo por muito tempo não há como dizer de quem é a mão que aparece.
-        self.near = np.convolve(np.isfinite(P[:, 0, 0]), np.ones(2 * LOST + 1), "same") > .5
+        self.near = np.convolve(np.isfinite(P[:, 0, 0]), np.ones(2 * LOST + 1))[LOST:LOST + len(P)] > .5
         self.other, self.block = None, []
         grid = np.mgrid[:h, :w].astype(np.float32)
         self.x, self.y = grid[1], grid[0]

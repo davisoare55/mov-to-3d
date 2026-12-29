@@ -75,3 +75,42 @@ def test_walking_away_preserves_motion_and_does_not_cross_cuts():
     track = d["areas"]["Corpo"]["mundo"]["pontos3d"][:, 11, 2]
     assert track[9] - track[0] > 3 and track[9] - track[10] > 5
     assert all(np.allclose(a, b) for a, b in zip(before, pixels(d)))
+
+
+def test_estimated_hands_and_interpolated_bodies_never_calibrate_observations():
+    reference, mesh = scene()
+    result, altered = scene()
+    missing = np.arange(4,16)
+    for d in (reference, result):
+        d["polimento"] = {"oclusoes": missing.tolist()}
+        for key in ("Corpo", "Mao_1"):
+            for frame in missing:
+                d["areas"][key]["estado"][frame] = "estimada"
+    for key in ("Corpo", "Mao_1"):
+        p = result["areas"][key]["mundo"]["pontos3d"]
+        c = result["mundo"]["origem_camera"][:,None]
+        p[missing] = (p[missing]-c[missing])*5+c[missing]
+    altered["malha"][missing]*=3
+    altered["juntas"][missing]*=3
+    expected = unite(reference, mesh)
+    actual = unite(result, altered)
+    np.testing.assert_allclose(actual["escala"],expected["escala"])
+    # The phone has insufficient verified hand support and must stay independent.
+    for d in (reference,result):
+        assert "fator_apoio" not in d["areas"]["Cell_phone_1"]
+    for key in ("Corpo", "Mao_1"):
+        np.testing.assert_allclose(result["areas"][key]["fator_apoio"],reference["areas"][key]["fator_apoio"])
+
+
+def test_loose_limb_already_in_the_body_leaves_only_when_it_repeats_it():
+    from areas_unite import redundant
+    n, p = 10, np.full((10, 33, 2), 5.)
+    p[:, 15], p[:, 27] = (100, 100), (200, 300)
+    box = lambda x, y: [[f, x - 10, y - 10, x + 10, y + 10] for f in range(n)]
+    limb = lambda x, y: dict(tipo="objeto", caixas=box(x, y))
+    areas = dict(Corpo=dict(tipo="corpo", inicio=0, mhr={}, pontos2d=p), Hand_1=limb(100, 100), Hand_2=limb(400, 100),
+                 Foot_1=limb(212, 300), Cup_1=limb(100, 100), Hand_3=dict(tipo="objeto", caixas=[*box(400, 100)[:7], *box(100, 100)[7:]]))
+    assert redundant(areas) == []    # sem malha o corpo não substitui a mão
+    areas["Corpo"]["mhr"] = {"x": 1}
+    assert redundant(areas) == ["Hand_1", "Foot_1"]
+    assert redundant(areas, {"Hand_1"}) == ["Foot_1"]    # pedida pelo nome, fica

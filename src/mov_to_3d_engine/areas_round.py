@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 import areas_solve as S
+from areas_clip import seek
 from areas_card import Edges, step, system, to_camera, to_world, world_scale
 
 _crew = None
@@ -323,7 +324,7 @@ def sharp(video, first, masks, scale, side=1920):
         full = min(1., side / max(*size, 1))
         if full < 1.2 * scale:
             return None
-        cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+        seek(cap, first, video)
         out, broad = [{} for _ in masks], None
         for f in range(len(masks[0])):
             ok, img = cap.read()
@@ -645,6 +646,9 @@ class Map:
         self.even()
 
 
+ENOUGH = 15     # nota mínima do quadro inicial
+
+
 def first(E, look, marks, hands):
     """Quadros bons para começar: peça inteira, longe das mãos e cheia de detalhes."""
     free = [f for f in marks.uv if E.whole[f] > .985 and not (f in hands and hands[f].any())]
@@ -652,11 +656,65 @@ def first(E, look, marks, hands):
     return sorted(free, key=lambda f: -len(marks.uv[f]))
 
 
-def outset(E, look, marks, a, hands, Rc, tc_of, cuts):
+def shared_axis(candidates, Rc, tc, cuts):
+    """Break a silhouette tie only when three views agree in world space.
+
+    The cylinder can lean towards or away from the lens. A locally sharp print
+    may score well in both poses. Compare the unsigned axis, leaving the twist
+    of the label entirely to image correspondences.
+    """
+    from itertools import product
+    top = max(candidates, key=lambda item: item[0], default=None)
+    if top is None or top[0] < ENOUGH:
+        return top
+    shots = np.searchsorted(cuts, np.arange(len(Rc)), side="right")
+    choices = {}
+    for item in candidates:
+        score, f, R, t = item
+        if score >= .82 * top[0] and shots[f] == shots[top[1]]:
+            choices.setdefault(f, []).append(item)
+    if len(choices) != 3:
+        return top
+    frames = np.array(list(choices))
+    inv = Rc[frames].transpose(0, 2, 1)
+    origin = -(inv @ tc[frames, :, None])[..., 0]
+    offset = origin - origin.mean(0)
+    alternatives = []
+    for group in product(*choices.values()):
+        axis = (inv @ np.array([item[2][:, 1] for item in group])[..., None])[..., 0]
+        if np.min(abs(axis @ axis.T)) < np.cos(np.deg2rad(12)):
+            continue
+        ray = (inv @ np.array([item[3] for item in group])[..., None])[..., 0]
+        # Translation in can heights. A static object fits one positive scale.
+        change = ray - ray.mean(0)
+        norm = float((change * change).sum())
+        if norm < .04:
+            continue
+        size = -float((change * offset).sum()) / norm
+        if size <= 1e-8 or np.max(np.linalg.norm(offset / size + change, axis=1)) > .15:
+            continue
+        alternatives.append((sum(item[0] for item in group), group))
+    if not alternatives:
+        return top
+    group = max(alternatives, key=lambda pair: pair[0])[1]
+    return max(group, key=lambda item: item[0])
+
+
+def outset(E, look, marks, a, hands, Rc, tc, z, cuts):
     """Escolhe o quadro inicial e a leitura do contorno (para perto ou para longe) que os outros confirmam."""
-    best = None
     ranked = first(E, look, marks, hands)
-    seeds = []
+    candidates = begin_from(ranked, E, look, marks, a, Rc, tc, z, cuts)
+    if max((c[0] for c in candidates), default=0) < ENOUGH:
+        # Clipe curto com a mão sempre por perto: os poucos quadros livres não bastam. A mão já está fora do
+        # contorno e da estampa, então os quadros com ela também servem; a mesma nota decide se valem.
+        rest = [f for f in marks.uv if E.whole[f] > .985 and f not in ranked]
+        candidates += begin_from(sorted(rest, key=lambda f: -len(marks.uv[f])), E, look, marks, a, Rc, tc, z, cuts)
+    return shared_axis(candidates, Rc, tc, cuts)
+
+
+def begin_from(ranked, E, look, marks, a, Rc, tc, z, cuts):
+    """Até três quadros iniciais, afastados entre si, cada um com a nota que os outros quadros lhe dão."""
+    candidates, seeds = [], []
     for f in ranked:
         if all(abs(f-g) >= 12 for g in seeds):
             seeds.append(f)
@@ -668,16 +726,15 @@ def outset(E, look, marks, a, hands, Rc, tc_of, cuts):
             if any(abs(R[:, 1] @ q[:, 1]) > .985 for q in seen):
                 continue
             seen.append(R)
-            m = Map(E, look, marks, a, Rc, tc_of(t[2]), cuts)
+            m = Map(E, look, marks, a, Rc, tc / max(z[f] / t[2], 1e-6), cuts)
             m.start(f, R, t)
-            others = sorted((g for g in marks.uv if 4 <= abs(g - f) <= 90), key=lambda g: -marks.match(f, g).shape[1])[:10]
+            others = sorted((g for g in marks.uv if 4 <= abs(g - f) <= 90 and m.shot[f] == m.shot[g]), key=lambda g: -marks.match(f, g).shape[1])[:10]
             got = [m.place(g)[0] for g in others]
             note = sum(b["nota"] for b in got if b) / max(len(others), 1)
-            if best is None or note > best[0]:
-                best = note, f, R, t
+            candidates.append((note, f, R, t))
             if len(seen) == 3:
                 break
-    return best
+    return candidates
 
 
 def finish(m, a, tc, cuts, rounds=9):
@@ -750,7 +807,7 @@ def solve_round(row, lens, z, camera=None, cuts=(), log=None, tell=None):
     n = len(m)
     zoom = np.ones(n) if zoom is None else np.asarray(zoom, float)
     E = Edges(m, row["escala"], zoom, lens)
-    E.drop_hands(hands)
+    E.drop_hands(hands, cuts=cuts)
     look = Look(row.get("recortes") or {}, m, lens, row["escala"], zoom)
     fine = row.get("fino")
     marks = Marks(look, fine and Look(fine["recortes"], fine["m"], lens, fine["escala"], zoom))
@@ -762,9 +819,8 @@ def solve_round(row, lens, z, camera=None, cuts=(), log=None, tell=None):
     base = first(E, look, marks, hands)
     if not base:
         return None
-    unit = lambda f: (lambda d: tc / max(z[f] / d, 1e-6))
-    best = outset(E, look, marks, a, hands, Rc, unit(base[0]), cuts)
-    if best is None or best[0] < 15:
+    best = outset(E, look, marks, a, hands, Rc, tc, z, cuts)
+    if best is None or best[0] < ENOUGH:
         return None
     _, f0, R, t = best
     guess = float(z[f0] / t[2])
@@ -780,7 +836,7 @@ def solve_round(row, lens, z, camera=None, cuts=(), log=None, tell=None):
         s.grow(f0, tell)
     if s.ok.sum() < .3 * E.tem.sum():
         return None
-    size = world_scale(s.R, s.t, s.ok, Rc, tc, guess) if walk else guess
+    size = world_scale(s.R, s.t, s.ok, Rc, tc, guess, cuts=cuts) if walk else guess
     R, t, W, p, err, rim, turned, count, same = finish(s, a, tc / size, cuts)
     good = E.tem & np.isfinite(rim) & (rim < 4) & turned
     R = bridge_spin(R, good, cuts)

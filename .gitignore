@@ -1,5 +1,5 @@
-.venv/
-.venv-sam31/
+.venv
+.venv-sam31
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -7,6 +7,7 @@ __pycache__/
 .hypothesis/
 .DS_Store
 *.noindex/
+/_IA/
 .montagem.*/
 app/*.app/
 dist/

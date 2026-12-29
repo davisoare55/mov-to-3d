@@ -11,6 +11,7 @@ from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from areas_clip import seek
 from areas_mesh import relief
 
 FLIP = np.array([1., -1., -1.])
@@ -85,7 +86,7 @@ class Motion:
         self.frames = z["linhas"][:, 0].astype(int)
         self.f = z["linhas"][:, 5].astype(float)
         cap = cv2.VideoCapture(str(video))
-        cap.set(cv2.CAP_PROP_POS_FRAMES, first + int(self.frames[0]))
+        seek(cap, first + int(self.frames[0]), video)
         dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
         V, last, at, self.steps = z["malha"], None, int(self.frames[0]), {}
         for i, frame in enumerate(self.frames):

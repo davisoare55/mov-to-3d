@@ -34,6 +34,11 @@ def unite(result, z):
     middle = np.asarray(result["tamanho"]) / 2
     frames = z["linhas"][:, 0].astype(int)
     row = {int(t): j for j, t in enumerate(frames)}
+    # Predictions can receive a scale. Only measurements can determine it.
+    from areas_quality import classes
+    inferred_mesh = set(result.get("polimento",{}).get("oclusoes", ()))
+    observed = {id(a):np.array([v in ("medidos","deteccoes","retomados","reobservados")
+                                 for v in classes(a)],bool) for a in areas.values() if "estado" in a}
 
     def seen(a, i, t):
         """Pontos do alvo na câmera do quadro t."""
@@ -49,7 +54,7 @@ def unite(result, z):
     trunk = {}
     for t, j in row.items():
         i = t - start
-        if not 0 <= i < len(body["estado"]) or body["estado"][i] == "ausente":
+        if not 0 <= i < len(body["estado"]) or not observed[id(body)][i] or t in inferred_mesh:
             continue
         q, J = seen(body, i, t)[list(TORSO)], np.asarray(z["juntas"][j], float)
         q, J = q[np.isfinite(q).all(1)], J[J[:, 2] > 0]
@@ -117,7 +122,7 @@ def unite(result, z):
         best = HELD * outline(t)[2], np.nan
         for a in hands:
             i = t - int(a.get("inicio", 0))
-            if 0 <= i < len(a["estado"]) and a["estado"][i] != "ausente":
+            if 0 <= i < len(a["estado"]) and observed[id(a)][i]:
                 q = seen(a, i, t)
                 gap = np.nanmin(np.linalg.norm(flat(q, t) - uv[0], axis=1), initial=np.inf)
                 if gap < best[0]:
@@ -137,8 +142,11 @@ def unite(result, z):
                 free &= (shots[time] != r["tomada"]) | (time >= r.get("movel_desde", len(shots)))
         live = np.array([i for i in np.flatnonzero(free) if a["estado"][i] != "ausente"], int)
         at, own, goal = [], [], []
-        for i in live:
+        evidence = live[observed[id(a)][live]]
+        for i in evidence:
             t = int(time[i])
+            if t in inferred_mesh:
+                continue
             if a is body:
                 if t in trunk:
                     at.append(i), own.append(trunk[t][0]), goal.append(trunk[t][1] * scale[row[t]])
@@ -152,7 +160,7 @@ def unite(result, z):
             k = np.isfinite(d)
             if k.any() and k.mean() >= .5:
                 at.append(i), own.append(np.median(q[k, 2])), goal.append(np.median(d[k]))
-        if not len(live) or len(at) < max(3, .6 * len(live)):
+        if not len(evidence) or len(at) < max(3, .6 * len(evidence)):
             continue
         at, own, goal = np.array(at), np.array(own), np.array(goal)
         gap = np.median(goal / own)
@@ -182,3 +190,28 @@ def unite(result, z):
         escala=[round(float(np.median(scale[shots[frames] == s])), 4) for s in sorted(done)], antes=report)}
     print("Distância unida à malha: " + ", ".join(f"{k} {v:.2f}" for k, v in report.items()))
     return z
+
+
+LIMBS = dict(Hand=range(15, 23), Foot=range(27, 33), Arm=range(11, 17))
+
+
+def redundant(areas, keep=()):
+    """Mão, braço ou pé solto que a malha do corpo já traz, medido pior e desenhado de novo. Só vale na busca automática."""
+    bodies = [b for b in areas.values() if b.get("tipo") == "corpo" and b.get("mhr")]
+    found = []
+    for name, area in areas.items():
+        joints = LIMBS.get(name.split("_")[0])
+        if joints is None or name in keep or area.get("tipo") != "objeto" or not len(area.get("caixas", ())):
+            continue
+        for body in bodies:
+            p, first = np.asarray(body["pontos2d"], float), int(body.get("inicio") or 0)
+            hits = 0
+            for f, x0, y0, x1, y1 in (r[:5] for r in area["caixas"]):
+                i = int(f) - first
+                if 0 <= i < len(p):
+                    q, w, h = p[i, list(joints), :2], (x1 - x0) / 2, (y1 - y0) / 2    # a caixa pega só parte do pé
+                    hits += bool(((q >= (x0 - w, y0 - h)) & (q <= (x1 + w, y1 + h))).all(axis=1).any())
+            if hits >= .4 * len(area["caixas"]):    # quem passa por perto só de relance continua
+                found.append(name)
+                break
+    return found

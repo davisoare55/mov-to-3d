@@ -30,17 +30,25 @@ def pair(a, b, ratio=.8, limit=1.5):
     if len(p) < 16 or len(q) < 16:
         return np.zeros((0, 2), int)
     s = d @ e.T
-    two = np.argpartition(-s, 1, 1)[:, :2]
-    v = np.take_along_axis(s, two, 1)
-    o = np.argsort(-v, 1)
-    two, v = np.take_along_axis(two, o, 1), np.take_along_axis(v, o, 1)
-    far = np.sqrt(np.maximum(2 - 2 * v, 0))
-    i = np.flatnonzero((far[:, 0] < ratio * far[:, 1]) & (s.argmax(0)[two[:, 0]] == np.arange(len(p))))
-    j = two[i, 0]
+    # One scratch matrix. Avoid an image-sized copy and a full table of
+    # 64-bit indices per pair. Tied best matches still fail the ratio test.
+    ids = np.arange(len(p))
+    top = s.argmax(1)
+    reciprocal = s.argmax(0)[top] == ids
+    first = s[ids, top]
+    s[ids, top] = -np.inf
+    second = s.max(1)
+    i = np.flatnonzero(reciprocal & (np.maximum(1 - first, 0) < ratio**2 * np.maximum(1 - second, 0)))
+    j = top[i]
     if len(i) < 16:
         return np.zeros((0, 2), int)
     cv2.setRNGSeed(0)
-    F, ok = cv2.findFundamentalMat(p[i], q[j], cv2.USAC_MAGSAC, limit, .999, 5000)
+    try:
+        F, ok = cv2.findFundamentalMat(p[i], q[j], cv2.USAC_MAGSAC, limit, .999, 5000)
+    except cv2.error:
+        # A locked or purely rotating camera has no parallax, so no single epipolar model exists and
+        # OpenCV raises instead of returning nothing. One homography explains every match there.
+        F, ok = cv2.findHomography(p[i], q[j], cv2.RANSAC, limit)
     if ok is None:
         return np.zeros((0, 2), int)
     ok = ok.ravel() > 0
@@ -101,7 +109,9 @@ def relink(grays, scale, hide=None, cuts=(), step=6, least=3, most=220):
             k = ~m[y, x].astype(bool)
             p, d = p[k], d[k]
         return p, d
-    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+    if len(keys) < least:
+        return np.empty((0, n, 2), np.float32)
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 4)) as pool:
         feats = list(pool.map(one, keys))
         jobs = [(a, a + g) for g in GAPS for a in range(len(keys) - g) if shot[a] == shot[a + g]]
         links = list(pool.map(lambda ab: pair(feats[ab[0]], feats[ab[1]]), jobs))
@@ -157,5 +167,6 @@ def merge(data, links, span=60):
         if j.any():
             parts.append(np.where(k[j][..., None], O[j], np.nan).astype(np.float32))
     new = np.concatenate([*parts, links])
-    return dict(data, tracks=np.concatenate([new, data["tracks"][~bg]]),
+    kept = {k: v for k, v in data.items() if k != "indice_original"}     # as trilhas foram cortadas e religadas: a numeração antiga não vale
+    return dict(kept, tracks=np.concatenate([new, data["tracks"][~bg]]),
                 cls=np.r_[np.zeros(len(new), data["cls"].dtype), data["cls"][~bg]])

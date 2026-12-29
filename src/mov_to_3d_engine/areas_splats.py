@@ -9,6 +9,7 @@ from pathlib import Path
 import argparse, hashlib, json, os, struct, tempfile
 import numpy as np
 import areas_film as F
+import areas_host
 
 
 def segment(d, lo, hi):
@@ -28,9 +29,11 @@ def segment(d, lo, hi):
     body=d["areas"].get("Corpo",{})
     if "distancia_malha" in body:           # a pessoa em gaussianos fica na distância da malha
         far=body["distancia_malha"]
-        q=[j for j,t in enumerate(far["quadros"]) if lo<=t<hi]
+        start=int(body.get("inicio",0))
+        points=body["pontos2d"]
+        q=[j for j,t in enumerate(far["quadros"]) if lo<=t<hi and 0<=t-start<len(points)]
         out["pessoa"]=dict(quadros=[far["quadros"][j]-lo for j in q],meio=[far["meio"][j] for j in q],frente=[far["frente"][j] for j in q],
-                           pontos2d=[[[np.nan if v is None else v for v in p] for p in row] for row in body["pontos2d"][lo:hi]])
+                           pontos2d=[[[np.nan if v is None else v for v in p] for p in row] for row in (points[t-start] if 0<=t-start<len(points) else [] for t in range(lo,hi))])
     elif "pontos3d" in body.get("mundo", {}) and "pontos2d" in body:
         # Sem malha, use a profundidade do esqueleto só na pessoa identificada.
         track = dict(quadros=[], meio=[], frente=[], pontos2d=[[] for _ in range(hi-lo)])
@@ -222,7 +225,7 @@ if __name__=="__main__":
     ap.add_argument("areas")
     ap.add_argument("saida")
     ap.add_argument("--medir",type=int,nargs="?",const=1,default=0,metavar="QUADROS",help="esconde do treino blocos desse tamanho e mede neles")
-    ap.add_argument("--cache",type=Path,default=Path.home()/"Library/Caches/MOVto3D")
+    ap.add_argument("--cache",type=Path,default=areas_host.cache())
     ap.add_argument("--leve",action="store_true",help="Referência espacial com menos pontos e sem malha corporal")
     a=ap.parse_args()
     result=export(a.video,a.areas,a.saida,a.cache,a.medir,a.leve)

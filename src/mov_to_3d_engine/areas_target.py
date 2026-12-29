@@ -11,9 +11,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import areas_host
 import areas_dense as D
 import areas_solve as S
-from areas_again import again
 
 SECOND = 30         # quadros entre buscas por nome
 PLANT = 6           # quadros entre plantios de pontos
@@ -70,6 +70,27 @@ def likeness(a, b):
 SMALL = 14.     # lado do alvo, nos quadros lidos, abaixo do qual o recorte sozinho se perde
 
 
+def shot_bounds(frame, n, cuts):
+    """Intervalo fechado-aberto do plano do quadro, mesmo se o recorte começa após um corte."""
+    lo, hi = 0, n
+    for cut in cuts:
+        if lo < cut <= frame:
+            lo = int(cut)
+        elif frame < cut < hi:
+            hi = int(cut)
+    return lo, hi
+
+
+def strongest_seeds(rows, cuts):
+    """Uma nova deteção por plano, sem usar memória visual do plano anterior."""
+    used = set()
+    for row in rows:
+        shot = int(np.searchsorted(cuts, row[1], side="right"))
+        if shot not in used:
+            used.add(shot)
+            yield row
+
+
 def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm=None, way=None, steady=False, inside=None):
     """Segue um alvo do quadro da semente às duas pontas. Cada achado do caminho corrige ou confirma.
 
@@ -77,7 +98,6 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
     inside(f, m): recusa o que está fora do alcance do corpo.
     arm: guia da mão (areas_arms). Corta o antebraço, recusa o que não está no punho e aponta a mão perdida.
     """
-    import contextlib
     import torch
     import areas_arms
     from areas_way import Same, Trace
@@ -87,11 +107,12 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
         same.fits = lambda f, m: fits(f, m) and (not m.any() or inside(f, m))
     trace = Trace(way, frames) if way is not None and steady else None
     n, (f0, m0) = len(frames), seed
+    lo, hi = shot_bounds(f0, n, cuts)
     window = D.Window(frames, {f0: m0})
     masks, checks, anchors = {f0: m0}, {}, {f0}
     looks = [thumb(frames[f0], m0)]
     free = lambda f: [m for m, _ in found.get(f, ()) if not any(f in t and D.iou(m, t[f]) > .5 for t in taken)]
-    ctx = torch.autocast("mps", enabled=False) if model.device.type == "mps" else contextlib.nullcontext()
+    ctx = areas_host.exact(model.device.type)
     with torch.inference_mode(), ctx:
         state = D.new_state(model, D.Lazy(window, n))
 
@@ -144,14 +165,31 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
             good = c is not None and (c | areas_arms._limb(arm, f, m, .5)).sum() > .75 * m.sum() and .08 * L * L < c.sum() < 1.1 * L * L
             return c if good and same.fits(f, c) and not any(f in t and D.iou(c, t[f]) > .5 for t in taken) else None
 
+        def elsewhere(f, m, ghost):
+            """Voltou no lugar errado: a busca acha, em outro ponto, quem se parece mais com o que era seguido."""
+            rows = free(f)
+            if not rows or m is not None and any((o & m).any() for o in rows):
+                return None
+            held = {g: same.seen.pop(g) for g in ghost if g in same.seen}     # o engano não diz por onde ele andou
+            alike = lambda o: max(likeness(thumb(frames[f], o), t) for t in looks)
+            near = sorted(((alike(o), i) for i, o in enumerate(rows) if same.fits(f, o)), reverse=True)
+            if (near and near[0][0] > max(.45, .08 + (alike(m) if m is not None else 0))
+                    and (len(near) == 1 or near[1][0] < near[0][0] - .08)):
+                return rows[near[0][1]]
+            same.seen.update(held)
+            return None
+
         def run(start, step, limit=0):
             """Anda até a ponta. Com limite, para ao encontrar o que já existe ou ao perder o alvo."""
-            stop = n if step > 0 else -1
-            missing = 0
+            stop = hi - 1 if step > 0 else lo
+            missing, ghost = 0, []          # ghost: recortes que voltaram depois de sumir e nenhuma busca confirmou
             while start is not None and start != stop:
                 again = None
                 window.now, window.speed[:] = window.fixed[start], 0
-                for f, _, out in model.propagate_in_video(state, start_frame_idx=start, max_frame_num_to_track=n, reverse=step < 0):
+                from areas_progress import report
+                for f, _, out in model.propagate_in_video(state, start_frame_idx=start, max_frame_num_to_track=abs(stop - start), reverse=step < 0):
+                    if not lo <= f < hi:
+                        break
                     if f == start:
                         missing = 0
                         continue
@@ -166,6 +204,8 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
                     m = window.paste(f, out[0, 0].float().cpu().numpy()) if score > .5 else None
                     m = m if m is not None and m.sum() >= 12 else None
                     tick()
+                    if abs(f-start)%8==0 or f==stop:
+                        report(f"Máscaras · {start+1} → {stop+1}|Masks · {start+1} → {stop+1}",abs(f-start),abs(stop-start))
                     if m is not None and not (same.fits(f, m) and (arm is None or arm.near[f])):
                         m = None
                     if arm is not None and m is not None:
@@ -190,6 +230,15 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
                     if again is None and arm is not None and m is None and not options and arm.sure[f] and missing % 4 == 1:
                         c = ask(f)
                         if c is not None:
+                            anchor(f, c)
+                            run_back.append(f)
+                            again = f
+                    if again is None and ghost and arm is None:
+                        c = elsewhere(f, m, ghost)
+                        if c is not None:
+                            for g in ghost:
+                                masks.pop(g, None)
+                                state["output_dict_per_obj"][0]["non_cond_frame_outputs"].pop(g, None)
                             anchor(f, c)
                             run_back.append(f)
                             again = f
@@ -220,6 +269,8 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
                     if again is not None:
                         break
                     if m is not None:
+                        if missing >= 2 or ghost:
+                            ghost.append(f)
                         masks[f], missing = m, 0
                         same.add(f, m)
                     else:
@@ -227,7 +278,7 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
                         if limit and missing > limit:
                             return
                     window.advance(D.box_of(m) if m is not None else None)
-                start = again
+                start, ghost = again, []
         run_back, last_cut, last_try = [], [-99], [-99]
 
         def missing_cut(f):
@@ -347,10 +398,11 @@ def on_face(m, p):
     return bool((abs(p - (lo + hi) / 2) < .65 * (hi - lo + 1)).all())
 
 
-def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, prefer=None, guides=(), way=None, main=None):
+def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, prefer=None, guides=(), way=None, main=None, pixels=None):
     """Alvos de cada nome. Devolve [dict(nome, m=(quadros, lado, lado) em bits, tem, conferencia)] e notas."""
     import areas_way
     from areas_sensor import MODELS, digest, load_part, save_part
+    cuts = sorted({int(c) for c in cuts if 0 < c < len(frames)})
     size = frames[0].shape[1::-1]
     out, notes, model = [], [], None
     import areas_arms
@@ -358,14 +410,19 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
     code = Path(__file__).read_text().split("\n# --- pose")[0] + Path(D.__file__).read_text() + Path(areas_way.__file__).read_text()
     from areas_card import SCREENS
     from areas_round import SHAPES as ROUND
+    pixels = pixels or digest(*frames)
     order = [x for x, _ in names]
-    for name, d in sorted(names, key=lambda x: (x[0] not in SCREENS, x[0] in HANDS)):
+    from areas_progress import measured, report
+    ordered=sorted(names, key=lambda x: (x[0] not in SCREENS, x[0] in HANDS))
+    for name, d in measured(ordered,"Segmentação · categorias|Segmentation · categories"):
+        label=name if name.replace(" ","").isalnum() and len(name)<32 else "objeto"
+        report(f"Máscaras · {label}|Masks · {label}")
         arms = list(guides) if name in HANDS else []
         for arm in arms:
             arm.block = [r["m"] for r in out if r["nome"] in HEADS]
         if name not in SCREENS:
             d = outside(d, size, [r["m"] for r in out if r["nome"] in SCREENS])
-        path = Path(cache) / f"alvo-{digest(code, name, len(frames), np.stack(frames[::61])[:, ::8, ::8], d['obj'], d['obj_masks'], list(map(int, cuts)), way.at if way else 0, np.nan_to_num(main) if name in HEADS and main is not None else 0, *([Path(areas_arms.__file__).read_text(), *(np.nan_to_num(a.center) * a.sure[:, None] for a in arms), *(r["recorte"]["arquivo"] for r in out if r["nome"] in HEADS)] if arms else []))}.npz"
+        path = Path(cache) / f"alvo-{digest(code, name, pixels, many, np.asarray(d['frames']), np.asarray(d['shape']), d['obj'], d['obj_masks'], list(map(int, cuts)), way.at if way else 0, np.nan_to_num(main) if name in HEADS and main is not None else 0, *([Path(areas_arms.__file__).read_text(), *(np.nan_to_num(a.center) * a.sure[:, None] for a in arms), *(r["recorte"]["arquivo"] for r in out if r["nome"] in HEADS)] if arms else []))}.npz"
         z = load_part(path) if path.is_file() else None
         if z is None:
             found = unpack(d, size)
@@ -382,18 +439,27 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
                 if not seeds:
                     continue
                 model = model or D.predictor(MODELS)
-                _, f, i = seeds[0]
-                model.max_cond_frames_in_attn = D.RECALL        # o punho corrige quase todo quadro: só as mais próximas
-                masks, checks, _ = pursue(model, frames, mine, (f, mine[f][i][0]), [t[0] for t in tracks], cuts, tick, arm, way)
-                tracks.append((tidy(masks, len(frames)), checks, arm.lado))
+                model.max_cond_frames_in_attn = D.RECALL
+                # Só a identificação explícita pelo punho une a mesma mão em planos distintos.
+                masks, checks = {}, {}
+                for _, f, i in strongest_seeds(seeds, cuts):
+                    found_masks, scores, _ = pursue(model, frames, mine, (f, mine[f][i][0]), [t[0] for t in tracks], cuts, tick, arm, way)
+                    masks.update(tidy(found_masks, len(frames)))
+                    checks.update(scores)
+                tracks.append((masks, checks, arm.lado))
             if tracks:
                 rows = []
-            first = rows[0][0] if rows else 0
             limit = 2 if name in PAIRS else 1 if alone else many
-            while rows and len(tracks) < limit:
+            # O limite é de alvos simultâneos. Após um corte o detector começa outra identidade.
+            first, counts = {}, {}
+            while rows:
                 value, f, i = rows[0]
-                if tracks and value < (.25 if name in PAIRS else .5) * first:
-                    break
+                shot = int(np.searchsorted(cuts, f, side="right"))
+                if (counts.get(shot, 0) >= limit or
+                        value < (.25 if name in PAIRS else .5) * first.setdefault(shot, value)):
+                    rows = [r for r in rows[1:] if np.searchsorted(cuts, r[1], side="right") != shot]
+                    continue
+                counts[shot] = counts.get(shot, 0) + 1
                 model = model or D.predictor(MODELS)
                 model.max_cond_frames_in_attn = -1      # uma conferência por segundo, todas limpas: com poucas a borda se perde
                 masks, checks, _ = pursue(model, frames, found, (f, found[f][i][0]), [t[0] for t in tracks], cuts, tick, way=way, steady=name in HEADS | {"person"})
@@ -424,7 +490,10 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
         while f"m{k}" in z:
             m = np.unpackbits(z[f"m{k}"], axis=1, count=size[0] * size[1]).reshape(len(frames), *size[::-1]) > 0
             keep = m.any((1, 2))
-            if keep.any() and (k == 0 or keep.sum() >= min(45, .2 * len(frames))):
+            # Um plano curto não precisa ocupar 20% do vídeo inteiro para ser válido.
+            if keep.any():
+                lo, hi = shot_bounds(int(keep.argmax()), len(frames), cuts)
+            if keep.any() and (k == 0 or keep.sum() >= min(45, .2 * (hi - lo))):
                 out.append(dict(nome=name, m=m, tem=keep, conferencia=z[f"c{k}"], lado=str(z[f"l{k}"][0]) if len(z[f"l{k}"]) else None, guia=by.get(str(z[f"l{k}"][0])) if len(z[f"l{k}"]) else None,
                                 recorte=dict(arquivo=path.name, parte=f"m{k}", lados=[*size])))
             k += 1
@@ -434,13 +503,16 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
 
 
 # --- pose ---
-def trails(grays, m, scale):
+def trails(grays, m, scale, cuts=()):
     """Pontos que nascem e vivem dentro do recorte. Devolve (P,T,2) em pixels do original e o quadro do plantio."""
     n, (h, w) = len(grays), grays[0].shape
     lk = dict(winSize=(17, 17), maxLevel=3, criteria=(3, 20, .03))
     _done, live, ids, seed = [], np.zeros((0, 2), np.float32), np.zeros(0, int), []
     rows, last = [], None
+    boundaries = set(cuts)
     for f in range(n):
+        if f in boundaries:
+            live, ids, last = live[:0], ids[:0], None
         mask = m[f].view(np.uint8) if m[f].dtype == np.bool_ else np.ascontiguousarray(m[f], dtype=np.uint8)
         x, y, a, b = cv2.boundingRect(mask)
         if not a:
@@ -655,12 +727,12 @@ def between(R, t, known, cuts=()):
     return R, t
 
 
-def bridge(state, tem, limit=5):
+def bridge(state, tem, limit=5, cuts=()):
     """Estado por quadro: ausente sem recorte, salvo falhas curtas no meio, que ficam estimadas."""
     off = np.flatnonzero(np.diff(np.r_[0, ~tem, 0]))
     out = list(state)
     for a, b in zip(off[::2], off[1::2]):
-        short = b - a <= limit and a > 0 and b < len(tem)
+        short = b - a <= limit and a > 0 and b < len(tem) and not any(a <= c <= b for c in cuts)
         out[a:b] = ["estimada" if short else "ausente"] * (b - a)
     return out
 
@@ -947,13 +1019,25 @@ def solve_head(lens, face, O, seed, tem, sizes, zoom=None, body=None, height=Non
                 erro_px=err, origem_rotacao=["rosto" if q else "pontos" if g >= 6 else "corpo" if b else "ligacao" for q, g, b in zip(known & ~tiny, good_, turn)])
 
 
-def follow_head(face, heads):
-    """Rosto virado para trás ou pequeno demais: ele está preso à cabeça, que continuou sendo seguida."""
+def follow_head(face, heads, *, recovery="off"):
+    """Rosto virado para trás ou pequeno demais: ele está preso à cabeça seguida."""
     for h in heads[:1]:
+        if recovery != "off":
+            visible = {int(box[0]) for box in h.get("caixas", ())}
+            rotation = h.get("origem_rotacao", ())
+            supported = []
         for i, (a, b) in enumerate(zip(face["estado"], h["estado"])):
-            if a in ("estimada", "ausente"):
-                face["R"][i], face["t"][i], face["erro_px"][i] = h["R"][i], h["t"][i], h["erro_px"][i]
-                face["estado"][i] = "detectada" if b == "medida" else b
+            if a not in ("estimada", "ausente"):
+                continue
+            if recovery != "off":
+                if i not in visible or b not in ("medida", "detectada") or i >= len(rotation) or rotation[i] not in ("pontos", "corpo"):
+                    continue
+                supported.append(i)
+            face["R"][i], face["t"][i] = h["R"][i], h["t"][i]
+            face["erro_px"][i] = None if recovery != "off" else h["erro_px"][i]
+            face["estado"][i] = "estimada" if recovery != "off" else "detectada" if b == "medida" else b
+        if recovery != "off" and supported:
+            face["apoio_cabeca"] = supported
 
 
 def solve_rigid(lens, O, seed, tem, sizes, Zp, z):
@@ -1099,19 +1183,67 @@ def beside(row, grip, Y, t, others, arm=.7, ease=10):
     return t
 
 
-def solve_target(row, lens, depth, faces=(), camera=None, others=()):
+ORGANIC = S.LIVING | {
+    "bear", "giraffe", "rabbit", "mouse", "tiger", "monkey", "snake", "lizard", "turtle", "sheep",
+    "cloth", "textile", "flag", "towel", "scarf", "t-shirt", "tee shirt", "blanket", "ribbon",
+}
+NOMINAL_SOLIDS = {"box", "laptop", "book", "microphone", "car", "tool", "bottle", "cup", "ball", "toy"}
+
+
+def organic_track(out, lens, observations, relative_depth, depth, present, seed=None):
+    """Represent deformable targets with visible trajectories and depth inferred per shot."""
+    shots = lens.shots(len(present))
+    seen = np.isfinite(observations).all(axis=2) & present[None, :] & (np.isfinite(depth) & (depth > 0))[None, :]
+    if seed is not None:
+        seed = np.asarray(seed, int)
+        if seed.shape == (len(seen),):
+            planted = (seed >= 0) & (seed < len(shots))
+            seen &= planted[:, None] & (shots[np.clip(seed, 0, len(shots) - 1), None] == shots[None, :])
+    count = seen.sum(axis=1)
+    keep = np.flatnonzero(count)
+    keep = np.sort(keep[np.argsort(-count[keep], kind="stable")[:256]])
+    if not len(keep):
+        return out
+    # A zero is only a serialization placeholder. Every reader must honor visivel.
+    live = np.zeros((len(present), len(keep), 3))
+    vis = seen[keep].T
+    depth_seen = np.isfinite(relative_depth) & (relative_depth > 0) & seen
+    for j, track in enumerate(keep):
+        frames = np.flatnonzero(seen[track])
+        groups = np.split(frames, np.flatnonzero((np.diff(frames) > 1) | (np.diff(shots[frames]) != 0)) + 1)
+        for group in groups:
+            measured = group[depth_seen[track, group]]
+            relative = np.interp(group, measured, relative_depth[track, measured]) if len(measured) else np.ones(len(group))
+            live[group, j] = lens.ray(observations[track, group]) * (depth[group] * relative)[:, None]
+    states = np.asarray(out.get("estado", np.where(present, "detectada", "ausente")), dtype=object).copy()
+    states[present] = np.where(vis.any(axis=1), "detectada", "estimada")[present]
+    states[~present] = "ausente"
+    out.update(movimento="organico", pontos_vivos=live, visivel=vis.astype(int),
+               profundidade_lida=depth_seen[keep].T.astype(int), estado=states.tolist())
+    return out
+
+
+def solve_target(row, lens, depth, faces=(), camera=None, others=(), *, deformable=True, solids=True, force_deformable=False, recovery="off"):
     """Um alvo seguido vira uma área do resultado: posição em todo quadro em que ele aparece."""
     name, tem, sizes, O, seed = (row[k] for k in ("nome", "tem", "medidas", "trilhas", "plantio"))
+    from areas_hand import NAMES as HANDS, held, solve_grip
     n = len(tem)
+    anatomy = name in HEADS or name in HANDS or name == "person"
+    bridge_limit = 0 if recovery != "off" and anatomy else 5
     base = dict(tipo="objeto", nome=name, caixas=np.c_[np.flatnonzero(tem), sizes[tem, 3:]], conferencia=row["conferencia"], recorte=row["recorte"])
     if row.get("linhas_tela"):
         base["linhas_tela"] = row["linhas_tela"]
+    if solids and not force_deformable:
+        from areas_ball import solve_ball
+
+        sphere = solve_ball(row, lens, depth, camera)
+        if sphere:
+            return {**base, **sphere}
     if name in HEADS:
         fits = [h for h in (solve_head(lens, f, O, seed, tem, sizes, row.get("zoom"), row.get("corpo"), row.get("altura")) for f in faces) if h]
         if fits:
             h = max(fits, key=lambda h: h["origem_rotacao"].count("rosto"))
-            return dict(base, **dict(h, estado=lens.absent(bridge(h["estado"], tem), tem)))
-    from areas_hand import NAMES as HANDS, held, solve_grip
+            return dict(base, **dict(h, estado=lens.absent(bridge(h["estado"], tem, limit=bridge_limit, cuts=lens.cuts), tem)))
     near = held(row, others, camera) if name in HANDS else None
     slack = .08
     if name in HANDS and not np.isfinite(near).any() and row.get("guia") is not None:      # mão vazia de dono conhecido: a um braço da cabeça dele
@@ -1123,6 +1255,8 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=()):
         tem = grip["tem"]
         sizes = np.where(tem[:, None], sizes, np.nan)
         base["caixas"] = np.c_[np.flatnonzero(tem), sizes[tem, 3:]]
+    if not tem.any():
+        return dict(base, movimento="posicao", centro=np.zeros((n, 3)), estado=["ausente"] * n)
     # Distância: leitura da imagem nos quadros-chave, ligada pela mudança de tamanho.
     refs, Zp = np.full(n, np.nan), np.full(O.shape[:2], np.nan)
     if depth:
@@ -1136,19 +1270,37 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=()):
     if not np.isfinite(refs).any():
         refs[np.flatnonzero(tem)[0]] = 0.
     z = np.exp(distance(refs, growth(O), tem, cuts=lens.cuts))
+    if deformable and (name in ORGANIC or force_deformable) and name not in HANDS and name not in HEADS:
+        # Locations used as anchors stay within the cut in which they were observed.
+        centers = np.zeros((n, 3))
+        shots = lens.shots(n)
+        for shot in np.unique(shots[tem]):
+            within = np.flatnonzero(shots == shot)
+            visible = within[tem[within]]
+            pixels = np.column_stack([np.interp(within, visible, sizes[visible, axis]) for axis in (1, 2)])
+            centers[within] = lens.ray(pixels) * z[within, None]
+        anchor = dict(base, movimento="posicao", centro=centers, estado=np.where(tem, "estimada", "ausente").tolist())
+        return organic_track(anchor, lens, O, Zp, z, tem, seed)
     fill = lambda a: np.stack([np.interp(np.arange(n), np.flatnonzero(tem), c[tem]) for c in a.T], 1)
     sizes = fill(sizes)
     center = lens.ray(sizes[:, 1:3]) * z[:, None]
-    out = dict(base, movimento="posicao", centro=center, estado=lens.absent(bridge(["medida"] * n, tem), tem))
-    from areas_card import SHAPES, solve_card
+    out = dict(base, movimento="posicao", centro=center, estado=lens.absent(bridge(["medida"] * n, tem, limit=bridge_limit, cuts=lens.cuts), tem))
+    from areas_card import PHONES, SHAPES, solve_card, visible_lines
     from areas_round import SHAPES as ROUND, solve_round
+
+    if solids and name in PHONES and "m" in row:
+        outlines = visible_lines(row["m"], row["escala"], row.get("maos") or {}, tem, lens.cuts)
+        if outlines:
+            out["_bordas_geometria"] = outlines
     card = solve_card(row, lens, z, camera) if name in SHAPES else None
     if name in ROUND:
         card = solve_round(row, lens, z, camera, lens.cuts)
     if card:
         out.update(movimento="rigido", R=card["R"], t=card["t"], pontos=card["pontos"], centro=card["t"], erro_px=card["erro_px"],
-                   estado=lens.absent(bridge(["medida" if g else "estimada" for g in card["bons"]], tem), tem),
+                   estado=lens.absent(bridge(["medida" if g else "estimada" for g in card["bons"]], tem, limit=bridge_limit, cuts=lens.cuts), tem),
                    origem_rotacao=[("estampa" if name in ROUND else "contorno") if g else "ligacao" for g in card["bons"]])
+        if solids:
+            out["forma_rigida"] = "cilindro" if name in ROUND else "contorno"
         return out
     if grip:
         good = np.array([o != "ligacao" for o in grip["origem"]])
@@ -1158,7 +1310,7 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=()):
         Y, t = grip["C"] * far, grip["t"] * far
         t = beside(row, grip, Y, t, others)
         out.update(movimento="rigido", R=grip["R"], t=t, pontos=Y, centro=t + Y.mean(0) @ grip["R"].transpose(0, 2, 1), erro_px=grip["erro_px"],
-                   estado=lens.absent(bridge(["medida" if o == "textura" else "detectada" if g or q else "estimada" for o, g, q in zip(grip["origem"], good, spot)], tem), tem),
+                   estado=lens.absent(bridge(["medida" if o == "textura" else "detectada" if g or q else "estimada" for o, g, q in zip(grip["origem"], good, spot)], tem, limit=bridge_limit, cuts=lens.cuts), tem),
                    origem_rotacao=grip["origem"], teste_rigido_px=grip["teste_px"], palma_fora=np.flatnonzero(grip["fora"] & tem), tamanho=float(far))
         return out
     hit = solve_rigid(lens, O, seed, tem, sizes, Zp, z)
@@ -1169,9 +1321,108 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=()):
         middle = np.median(Y, 0)
         good = hit["bons"] >= 6
         out.update(movimento="rigido", R=R, t=t, pontos=Y, centro=np.einsum("tij,j->ti", R, middle) + t, erro_px=hit["erro_px"],
-                   estado=lens.absent(bridge(["medida" if g else "estimada" for g in good], tem), tem),
+                   estado=lens.absent(bridge(["medida" if g else "estimada" for g in good], tem, limit=bridge_limit, cuts=lens.cuts), tem),
                    origem_rotacao=["pontos" if g else "ligacao" for g in good])
+    elif solids and (name in SHAPES or name in ROUND or name in NOMINAL_SOLIDS):
+        from areas_place import fallback_solid
+
+        dimensions = (sizes[tem, 5:7] - sizes[tem, 3:5]) * z[tem, None] / lens.f
+        valid = np.isfinite(dimensions).all(axis=1) & (dimensions > 0).all(axis=1)
+        if valid.any():
+            w, h = np.median(dimensions[valid], axis=0)
+            model, shape = fallback_solid(name, w, h)
+            out.update(movimento="rigido", R=np.broadcast_to(np.eye(3), (n, 3, 3)).copy(), t=center.copy(),
+                       pontos=model, forma_rigida=shape, origem_rotacao=["ligacao"] * n, erro_px=[None] * n,
+                       estado=np.where(tem, "estimada", "ausente").tolist())
+    elif deformable and hit:
+        return organic_track(out, lens, O, Zp, z, tem, seed)
     return out
+
+
+def disambiguate_limbs(rows, cuts=()):
+    """Do not let a propagated foot turn into the foreground arm or hand."""
+    upper = [r for r in rows if r["nome"] in ("arm","hand","left hand","right hand")]
+    for foot in rows:
+        if foot["nome"] != "foot" or not upper:
+            continue
+        shots = np.searchsorted(cuts, np.arange(len(foot["tem"])), side="right")
+        anchors = [int(f) for f,q in foot["conferencia"] if q >= .55]
+        for i in np.flatnonzero(foot["tem"]):
+            m = foot["m"][i]
+            for other in upper:
+                if not other["tem"][i]:
+                    continue
+                o = other["m"][i]
+                if np.count_nonzero(m & o) < .72*max(np.count_nonzero(m),np.count_nonzero(o)):
+                    continue
+                support = [int(f) for f,q in other["conferencia"] if q >= .55]
+                def nearest(ids):
+                    return min((abs(i-j) for j in ids if shots[j]==shots[i]),default=np.inf)
+                if nearest(support) < nearest(anchors):
+                    m[:] = False
+                    foot["tem"][i] = False
+                    break
+    return [r for r in rows if r["nome"] != "foot" or r["tem"].any()]
+
+
+def own_foot(rows, P, cuts=(), cache=None, log=print, hold=3):
+    """Cada alvo de pé fica com um pé só. Quando os dois se cruzam o recorte pode passar de um para o outro;
+    os tornozelos, calcanhares e pontas da pessoa dizem de que lado ele está em cada quadro.
+
+    P: pontos do corpo por quadro, em pixels dos quadros. Alvos que nunca trocam de lado ficam como estão.
+    """
+    feet = [r for r in rows if r["nome"] == "foot" and r["tem"].any()]
+    if not feet:
+        return rows
+    n = len(P)
+    shot = np.searchsorted(cuts, np.arange(n), side="right")
+    ends = np.stack([np.asarray(P, float)[:, [27, 29, 31]], np.asarray(P, float)[:, [28, 30, 32]]], 1)     # (quadros, lado, pontas, xy)
+    sides = []
+    for r in feet:
+        lean = np.zeros(n)
+        for f in np.flatnonzero(r["tem"]):
+            y, x = np.nonzero(r["m"][f])
+            d = np.linalg.norm(ends[f] - [x.mean(), y.mean()], axis=-1).min(1)
+            if np.isfinite(d).all():
+                lean[f] = (d[1] - d[0]) / max(d.sum(), 1e-6)       # +1 esquerdo, -1 direito
+        side = np.zeros(n, int)
+        for s in np.unique(shot):
+            live = np.flatnonzero(r["tem"] & (shot == s))
+            known = live[abs(lean[live]) > .15]
+            # Um lado só vale se durar: leitura solta do corpo não divide o alvo.
+            for run in np.split(known, np.flatnonzero(np.diff(lean[known] > 0)) + 1):
+                if len(run) >= hold:
+                    side[run] = 1 if lean[run[0]] > 0 else -1
+            fixed = live[side[live] != 0]
+            for f in live[side[live] == 0]:
+                if len(fixed):
+                    before, after = fixed[fixed < f][-1:], fixed[fixed > f][:1]
+                    around = {int(side[g]) for g in (*before, *after)}
+                    side[f] = around.pop() if len(around) == 1 else 0       # no meio da troca: os dois juntos, não é de ninguém
+        sides.append(side)
+    if not any(len(np.unique(side[(shot == s) & (side != 0)])) > 1 for side in sides for s in np.unique(shot)):
+        return rows
+    from areas_sensor import digest, save_part
+    out = []
+    for want in (1, -1):
+        m, seen = np.zeros_like(feet[0]["m"]), {}
+        for r, side in sorted(zip(feet, sides), key=lambda q: -len(q[0]["conferencia"])):
+            for f in np.flatnonzero(side == want):
+                if not m[f].any():
+                    m[f] = r["m"][f]
+                    seen.update({int(g): q for g, q in r["conferencia"] if int(g) == f})
+        if m.any():
+            bits = np.packbits(m.reshape(n, -1), 1)
+            name = f"pe-{digest(bits)}.npz"
+            if cache:
+                save_part(Path(cache) / name, dict(m0=bits))
+            out.append(dict(feet[0], m=m, tem=m.any((1, 2)), conferencia=np.array(sorted(seen.items()), float).reshape(-1, 2),
+                            recorte=dict(feet[0]["recorte"], arquivo=name, parte="m0")))
+    log("Pés: o recorte trocava de pé e foi separado por lado")
+    at = next(i for i, r in enumerate(rows) if r is feet[0])
+    rest = [r for r in rows if not any(r is x for x in feet)]
+    before = sum(1 for r in rows[:at] if not any(r is x for x in feet))
+    return rest[:before] + sorted(out, key=lambda r: int(r["tem"].argmax())) + rest[before:]
 
 
 def distinct(rows, log=print, shared=.7, least=10):
@@ -1192,11 +1443,16 @@ def distinct(rows, log=print, shared=.7, least=10):
     return [r for r in rows if any(r is o for o in out)]
 
 
-def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, people=(), body=None, way=None, alone=False):
+def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, people=(), body=None, way=None, alone=False, recovery="auto"):
     """Lê os quadros, segue os alvos e mede tudo o que a solução precisa. As imagens não ficam na memória."""
+    from areas_again import reconnect, separate_candidates
+    from areas_card import PHONES
     from areas_hand import NAMES as HANDS, once
     from areas_round import SHAPES as ROUND, crop, sharp
-    from areas_sensor import load_frames
+    import areas_evidence as evidence
+    from areas_sensor import digest, load_frames
+    if recovery not in {"auto", "off", "dense"}:
+        raise ValueError("recovery deve ser auto, off ou dense")
     frames, scale, _, _ = load_frames(video, first, n, 1280)
     size = frames[0].shape[1::-1]
     guides, main = (), None
@@ -1214,8 +1470,11 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
         main = body[0][:, :11].mean(1) * scale if alone else None
         from areas_arms import arms
         guides = arms(*body, scale, size)
-    rows, notes = track(frames, names, cache, cuts=cuts, log=log, prefer=prefer, guides=guides, way=way, main=main)
-    rows = distinct(rows, log)
+    pixels = digest(*frames) if cache else None
+    rows, notes = track(frames, names, cache, pixels=pixels, cuts=cuts, log=log, prefer=prefer, guides=guides, way=way, main=main)
+    rows = disambiguate_limbs(distinct(rows, log), cuts)
+    if alone and body is not None:
+        rows = own_foot(rows, body[0] * scale, cuts, cache, log)
     if alone and guides:
         from areas_near import extend
         extend(video, first, rows, guides, way, size, cuts, cache, log)
@@ -1231,34 +1490,68 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
         for x, d in people:
             for f, v in (unpack(d, size) if x == "hand" else {}).items():
                 hands[f] = np.any([m for m, s in v if s > .4] or [np.zeros(size[::-1], bool)], 0)
-    # A oclusão entre detecções também importa quando só pediram a lata.
+    # Also exclude fingers between detector keyframes when tracking a handheld object alone.
+    handheld = PHONES.union(ROUND)
     extra = []
-    if any(r["nome"] in ROUND for r in rows) and not any(r["nome"] == "hand" for r in rows) and any(m.any() for m in hands.values()):
-        extra, _ = track(frames, [(x,d) for x,d in people if x=="hand"], cache, cuts=cuts, log=log, way=way)
+    if any(r["nome"] in handheld for r in rows) and not any(r["nome"] == "hand" for r in rows) and any(m.any() for m in hands.values()):
+        extra, _ = track(frames, [(x,d) for x,d in people if x=="hand"], cache, cuts=cuts, log=log, way=way, pixels=pixels)
+    if any(r["nome"] in handheld for r in rows):
+        for other in rows + extra:
+            if other["nome"] in HANDS:
+                for f in np.flatnonzero(other["m"].any((1, 2))):
+                    m = other["m"][f]
+                    hands[f] = hands[f] | m if f in hands else m
     grays = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames]
     for r in rows:
         if r["nome"] in HANDS:
             r["leituras"] = once(frames, r["m"], cache, log)
     del frames
-    for r in rows:
-        r["trilhas"], r["plantio"] = trails(grays, r["m"], scale)
-        if r["nome"] not in PEOPLE and r["nome"] not in HEADS and r["nome"] not in HANDS:     # pele e rosto têm leitura própria
-            r["trilhas"], back, lost = again(grays, r["m"], r["trilhas"], scale, cuts)
-            if back:
-                log(f"{r['nome']}: sumiu e voltou {lost} vez(es), {back} religada(s) pela estampa")
-        if r["nome"] in ("cell phone", "phone", "smartphone"):
-            from screen_edges import phone_evidence, stable_lines
-            r["linhas_tela"] = [[i, *line] for i, gray in enumerate(grays)
-                                if (line := phone_evidence(gray, r["m"][i], scale)) is not None]
-            r["linhas_tela"] = stable_lines(r["linhas_tela"], cuts, scale)
-        r["medidas"] = shape_of(r["m"], scale)
+    def rivals(row, f):
+        for other in rows:
+            if other is not row and other["nome"] == row["nome"] and other["tem"][f]:
+                yield other["m"][f]
+        # Reusa máscaras já produzidas pela detecção. Desempacota só o quadro consultado.
+        for name, data in names:
+            if name != row["nome"]:
+                continue
+            h, w = data["shape"]
+            for item, bits in zip(data["obj"], data["obj_masks"]):
+                if data["frames"][int(item[0])] == f and item[2] >= .4:
+                    yield cv2.resize(np.unpackbits(bits, count=h * w).reshape(h, w), size, interpolation=cv2.INTER_NEAREST) > 0
+
+    sequence, key = evidence.context(rows, names, scale, cuts, pixels, recovery) if cache else (None, None)
+    from areas_progress import measured
+    reused = 0
+    for i, r in enumerate(measured(rows,"Recuperação · alvos|Recovery · targets")):
+        eligible = r["nome"] not in PEOPLE and r["nome"] not in HEADS and r["nome"] not in HANDS
+        path = Path(cache) / f"trilhas-{key}-{i}.npz" if cache else None
+        saved = evidence.recover_part(path, n, recovery if eligible else None) if path else None
+        if saved is not None:
+            reused += 1
+            r.update(saved)
+        else:
+            r["trilhas"], r["plantio"] = trails(grays, r["m"], scale, cuts)
+            if eligible:     # pele e rosto têm leitura própria
+                r["trilhas"], r["recuperacao"] = reconnect(grays, r["m"], r["trilhas"], scale, cuts, mode=recovery, rivals=lambda f: rivals(r, f))
+                count, linked = r["recuperacao"]["lacunas"], r["recuperacao"]["ligadas"]
+                if linked:
+                    dense_count = sum(e.get("metodo") == "fluxo_denso" for e in r["recuperacao"]["eventos"])
+                    log(f"{r['nome']}: {linked}/{count} lacuna(s) religada(s), {dense_count} por fluxo denso")
+            if r["nome"] in ("cell phone", "phone", "smartphone"):
+                from screen_edges import phone_evidence, stable_lines
+                r["linhas_tela"] = [[i, *line] for i, gray in enumerate(grays)
+                                    if (line := phone_evidence(gray, r["m"][i], scale)) is not None]
+                r["linhas_tela"] = stable_lines(r["linhas_tela"], cuts, scale)
+            r["medidas"] = shape_of(r["m"], scale)
+            if path:
+                evidence.persist(path, r, log)
         r["escala"], r["maos"] = scale, hands
         if r["nome"] in ROUND or r["nome"] in HANDS:        # a estampa ou a pele é lida de novo na solução
             r["recortes"] = {f: crop(grays[f], r["m"][f]) for f in np.flatnonzero(r["m"].any((1, 2)))}
-        if r["nome"] in ROUND:
-            for o in rows + extra:
-                if o["nome"] == "hand":
-                    r["maos"] = {f: r["maos"][f] | o["m"][f] if f in r["maos"] else o["m"][f] for f in range(n) if f in r["maos"] or o["m"][f].any()}
+    if reused:
+        log(f"Trilhas de {reused} alvo(s) reutilizadas")
+    if recovery != "off":
+        separate_candidates(grays, rows, scale, cuts, rivals)
     near = [r for r in rows if "recortes" in r and r["nome"] in HANDS]      # na lata o detalhe extra não melhora a prova e dobra o tempo
     for r, fine in zip(near, near and sharp(video, first, [r["m"] for r in near], scale) or ()):
         r["fino"] = fine
@@ -1266,7 +1559,8 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
     masks = [r["m"] for r in rows]
     thick = np.ones((9, 9), np.uint8)
     hide = (lambda f: cv2.dilate(np.any([m[f] for m in masks], 0).astype(np.uint8), thick)) if masks else None
-    return rows, notes, relink(grays, scale, hide, cuts), body if alone else None
+    links = evidence.background(cache, sequence, n, lambda: relink(grays, scale, hide, cuts), log)
+    return rows, notes, links, body if alone else None
 
 
 def tall(head, people, size, scale):
@@ -1300,9 +1594,11 @@ def without(data, rows, notes):
             q = tracks[bg, f] * r["escala"]
             k = np.isfinite(q).all(1) & (q >= 0).all(1) & (q < [w, h]).all(1)
             x, y = q[k].astype(int).T
-            inside[np.flatnonzero(k)[r["m"][f][y, x]], f] = True
+            inside[np.flatnonzero(k)[r["m"][f][y, x].astype(bool)], f] = True
     seen = np.isfinite(tracks[bg, :, 0])
-    inside |= (inside.sum(1) > .2 * np.maximum(seen.sum(1), 1))[:, None]
+    # Preserve clean observations bracketing temporary occlusions.
+    inside |= ((inside.sum(1) > .2 * np.maximum(seen.sum(1), 1)) &
+               ((seen & ~inside).sum(1)<2))[:, None]
     if not (inside & seen).any():
         return data
     out = tracks.copy()
@@ -1319,7 +1615,7 @@ def movers(data, found, cuts, notes, least=40):
 
     found: achados de PEOPLE nas buscas por segundo. Trilha vista numa busca segue o que se viu
     ali; a que nasceu e morreu entre duas buscas segue as vizinhas. Quando sobra pouco fundo
-    (plateia, por exemplo) nada sai: aí é a conta da câmera que separa quem se mexe.
+    (plateia, por exemplo) só são removidas observações dentro da silhueta.
     """
     bg = np.flatnonzero(data["cls"] == 0)
     if not len(bg) or not found:
@@ -1334,8 +1630,10 @@ def movers(data, found, cuts, notes, least=40):
             if row[2] >= .45:
                 f = int(d["frames"][int(row[0])])
                 masks[f] = masks.get(f, 0) | np.unpackbits(bits)[:h * w].reshape(h, w)
+    blocked = np.zeros_like(seen)
     hits, looks = np.zeros(len(bg)), np.zeros(len(bg))
-    for f in map(int, found[0]["frames"]):
+    previous = None
+    for f in sorted(set(int(t) for d in found for t in d["frames"])):
         # Trilha religada só tem leitura de tempos em tempos: vale a mais próxima da busca.
         at = O[:, f].copy()
         for g in (f - 1, f + 1, f - 2, f + 2, f - 3, f + 3):
@@ -1348,6 +1646,12 @@ def movers(data, found, cuts, notes, least=40):
             m = cv2.dilate(cv2.morphologyEx(masks[f], cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)), np.ones((5, 5), np.uint8))
             x, y = p[k].astype(int).T
             hits[k] += m[y, x]
+            blocked[k,f] = m[y,x].astype(bool) & seen[k,f]
+        if previous is not None and f-previous <= 1.5*float(data.get("fps",30)) and not any(previous<c<=f for c in cuts):
+            # Only bridge continuously observed tracks inside both silhouettes.
+            bridge=blocked[:,previous] & blocked[:,f] & seen[:,previous:f+1].all(1)
+            blocked[bridge,previous:f+1]=True
+        previous=f
     known = looks > 0
     out = known & (hits > .25 * looks)
     for i in np.flatnonzero(~known):
@@ -1361,10 +1665,14 @@ def movers(data, found, cuts, notes, least=40):
             votes += out[near].tolist()
         out[i] = len(votes) and np.mean(votes) > .5
     left, had = (seen & ~out[:, None]).sum(0), seen.sum(0) >= least    # trilha religada só existe nos quadros-chave
-    if not out.any() or not had.any() or (left >= least)[had].mean() < .95:
-        return data
+    if had.any() and (left >= least)[had].mean() >= .95:
+        blocked |= out[:,None]
+    elif blocked.any():
+        notes.append("Pouco fundo: exclusão localizada nas silhuetas observadas")
+    if not blocked.any():return data
     tracks = data["tracks"].copy()
-    tracks[bg[out]] = np.nan
+    ii,jj=np.nonzero(blocked)
+    tracks[bg[ii],jj]=np.nan
     return dict(data, tracks=tracks)
 
 
@@ -1383,6 +1691,8 @@ def still(rows, lens, camera, log=print):
     even = np.arange(len(R)) % 2 == 0
     out = []
     for r in rows:
+        if r.get("nome") in {"arm","foot","hand","left hand","right hand","person","head","face","leg","body"}:
+            continue
         O = r["trilhas"].astype(float)
         seen = np.isfinite(O[..., 0])
         j = seen.sum(1) >= 20
@@ -1403,3 +1713,30 @@ def still(rows, lens, camera, log=print):
             r["parado"] = True
             log(f"{r['nome']}: parado no cenário, ajuda a firmar a câmera")
     return np.concatenate(out) if out else np.zeros((0, len(R), 2), np.float32)
+
+
+def exclude_arms(data):
+    """Mask confident limb interiors per observation, including sparse links."""
+    tracks=data['tracks']
+    bg=np.flatnonzero(data['cls']==0)
+    if not len(bg) or data.get('body') is None or data.get('body_score') is None:return data
+    result=None
+    people=[(data['body'],data['body_score']),*zip(data.get('bodies_extra',()),data.get('scores_extra',()))]
+    for body,scores in people:
+        for f,(joints,conf) in enumerate(zip(body,scores)):
+            indices=bg[np.isfinite(tracks[bg,f]).all(1)]
+            if not len(indices):continue
+            x=tracks[indices,f]
+            for a,b in ((11,13),(13,15),(12,14),(14,16)):
+                if not (conf[a]>=.45 and conf[b]>=.45):continue
+                u=joints[b]-joints[a]
+                length=np.linalg.norm(u)
+                if not np.isfinite(length) or length<4:continue
+                delta=x-joints[a]
+                frac=np.clip(delta@u/(length*length),0,1)
+                radius=min(.11*length,.038*min(data['size']))
+                hit=np.linalg.norm(delta-frac[:,None]*u,axis=1)<radius
+                if hit.any():
+                    if result is None:result=tracks.copy()
+                    result[indices[hit],f]=np.nan
+    return data if result is None else dict(data,tracks=result)

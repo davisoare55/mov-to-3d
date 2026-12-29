@@ -7,6 +7,7 @@ pedaço igualado: uma mancha de luz vira um ponto tão bom quanto uma quina.
 Só entra quando a câmera comum não fecha o trecho.
 """
 import hashlib
+from areas_progress import measured, report
 from pathlib import Path
 
 import cv2
@@ -61,7 +62,7 @@ def blobs(frames, hide, cuts=()):
     size = (round(w * k), round(h * k))
     thick = np.ones((15, 15), np.uint8)
     im, free = [], []
-    for f in range(n):
+    for f in measured(range(n),"Fundo · detecção por quadro|Background · frame detection"):
         g = cv2.resize(cv2.cvtColor(frames[f], cv2.COLOR_BGR2GRAY), size, interpolation=cv2.INTER_AREA)
         m = cv2.resize(hide[f].astype(np.uint8), size, interpolation=cv2.INTER_AREA)
         im.append(even(g, cv2.dilate(m, np.ones((5, 5), np.uint8)) == 0))
@@ -125,7 +126,7 @@ def blobs(frames, hide, cuts=()):
 
     rows, born = [], []
     # Para a frente, com plantio onde faltar ponto.
-    for i in range(n):
+    for i in measured(range(n),"Fundo · ida em quadros|Background · forward frames"):
         live = [a for a in range(len(rows)) if np.isfinite(rows[a][i, 0]) and i - born[a] < LIFE]
         if i % 5 == 0 or len(live) < .4 * MANY:
             m = free[i].astype(np.uint8)
@@ -145,7 +146,7 @@ def blobs(frames, hide, cuts=()):
                 if good:
                     rows[a][i + 1] = p
     # E para trás, todos juntos.
-    for i in range(n - 1, 0, -1):
+    for i in measured(range(n - 1, 0, -1),"Fundo · volta em quadros|Background · backward frames"):
         if shot[i] != shot[i - 1]:
             continue
         live = [a for a in range(len(rows)) if born[a] >= i and born[a] - i < LIFE and np.isfinite(rows[a][i, 0])]
@@ -381,6 +382,7 @@ def lens_of_motion(O, lens, world, zoom, log=print, step=1.25, few=2500, least=.
 
     def mark(k):
         if k not in marks:
+            report(f"Lente · hipótese {len(marks)+1}|Lens · candidate {len(marks)+1}")
             own = S.Lens(size, photo * step**k)
             own.cuts = lens.cuts
             R, z = chain(part, own.f, own.c, own.shots(n))
@@ -412,13 +414,14 @@ def rescue(read, background, links, world, lens, known, cache=None, log=print):
         return None
     n, size = int(background["n"]), np.asarray(background["size"])
     code = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    path = Path(cache) / f"fundo-{digest(code, n, [int(c) for c in lens.cuts], lens.f if known else 0, background['tracks'], np.asarray(links), world['depth_K'])}.npz" if cache else None
+    path = Path(cache) / f"fundo-{digest(code, n, [int(c) for c in lens.cuts], lens.f if known else 0, background['tracks'], np.asarray(links), world['depth_K'], *([background['zoom_digital']] if 'zoom_digital' in background else []))}.npz" if cache else None
     z = load_part(path) if path and path.is_file() else None
     if z is not None:
         log("Fundo difícil reaproveitado")
         return dict(z, focal=float(z["focal"]))
     log("Fundo difícil: lendo de novo, sem a gente")
     frames, scale = read()
+    report("Fundo · isolando pessoas|Background · isolating people")
     hide = crowd(frames, people, lens.cuts)
     T = (blobs(frames, hide, lens.cuts) + .5) / scale - .5
     del frames
@@ -433,6 +436,8 @@ def rescue(read, background, links, world, lens, known, cache=None, log=print):
     if len(O) < 30:
         return None
     import areas_solve as S
+    punch = background.get("zoom_digital", np.ones(n))
+    O = (O - lens.c) / punch[None, :, None] + lens.c
     f = lens.f
     R, z = chain(O, f, lens.c, lens.shots(n))
     if not known:                              # a lente da foto depende do zoom, e o zoom quase não depende dela
@@ -440,10 +445,11 @@ def rescue(read, background, links, world, lens, known, cache=None, log=print):
         R, z = chain(O, f, lens.c, lens.shots(n))
     own = S.Lens(size, f)
     own.cuts = lens.cuts
+    report("Câmera · ajuste de rotação e zoom|Camera · fitting rotation and zoom")
     R, F, e, proof, kept = settle(O, own, (R, z))
     # A referência é a lente típica do trecho: assim o resto das contas trabalha em pixels de tamanho parecido.
-    focal = float(np.median(F))
-    out = dict(tracks=O.astype(np.float32), R=R, zoom=F / focal, focal=np.array(focal), d=e.astype(np.float32), prova=proof, firmes=np.array(kept))
+    focal = float(lens.f) if known else float(np.median(F))
+    out = dict(tracks=((O - lens.c) * punch[None, :, None] + lens.c).astype(np.float32), R=R, zoom=F / focal * punch, focal=np.array(focal), d=(e * punch).astype(np.float32), prova=proof, firmes=np.array(kept))
     if path:
         save_part(path, out, fast=True)
     return dict(out, focal=focal)

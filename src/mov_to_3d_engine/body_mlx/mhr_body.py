@@ -154,7 +154,7 @@ class MHRBodyModel(nn.Module):
         scale = mx.exp(local_scale * 0.6931471824645996)  # (B, 127, 1)
 
         # FK chain: iterate joints in parent order
-        parents = self.joint_parents  # (127,)
+        parents = self.joint_parents.tolist()  # (127,)
 
         # Store global position, rotation (as 3x3), and scale for each joint
         # We'll accumulate lists and stack at the end
@@ -163,7 +163,7 @@ class MHRBodyModel(nn.Module):
         global_scale_list = []
 
         for j in range(self.num_joints):
-            parent = int(parents[j].item())
+            parent = parents[j]
             lr = local_rot_composed[:, j]  # (B, 3, 3)
             lt = trans[:, j]  # (B, 3)
             ls = scale[:, j]  # (B, 1)
@@ -282,38 +282,8 @@ class MHRBodyModel(nn.Module):
         # Weight
         v_weighted = v_transformed * sw[None, :, None]  # (B, N, 3)
 
-        # Scatter-add into output
-        # Use scatter add: for each entry i, add v_weighted[:, i] to output[:, vi[i]]
-        posed_verts = mx.zeros((B, self.num_verts, 3))
-
-        # MLX doesn't have scatter_add directly. Use a loop-free approach:
-        # Reshape vi for indexing: we need to accumulate across the N dimension
-        # grouped by vertex index.
-        #
-        # Since we can't do true scatter-add in MLX, we use the fact that
-        # vert_indices is sorted (or can be sorted) and accumulate manually.
-        # Actually, we can use mx.scatter_add-like behavior with:
-        vi_expanded = vi[None, :, None].astype(mx.int32)  # (1, N, 1)
-        vi_expanded = mx.broadcast_to(vi_expanded, (B, N, 3))
-
-        # For scatter add, iterate over batch (B is typically 1-2)
-        results = []
-        for b in range(B):
-            out = mx.zeros((self.num_verts, 3))
-            # Group by vertex index using numpy-style accumulation
-            # This is equivalent to scatter_add
-            w = v_weighted[b]  # (N, 3)
-            # Use put_along_axis or manual accumulation
-            # MLX approach: build sparse accumulation
-            for d in range(3):
-                vals = w[:, d]  # (N,)
-                idx = vi  # (N,)
-                # Accumulate: out[:, d] = scatter_add(vals, idx, num_verts)
-                col = _scatter_add_1d(vals, idx, self.num_verts)
-                out = _set_column_2d(out, d, col)
-            results.append(out)
-
-        posed_verts = mx.stack(results, axis=0)  # (B, V, 3)
+        # Soma por vértice, na própria placa
+        posed_verts = mx.zeros((B, self.num_verts, 3)).at[:, vi].add(v_weighted)
         return posed_verts
 
     def _blend_shapes(
@@ -401,11 +371,7 @@ class MHRBodyModel(nn.Module):
 
         # Scatter-add into sparse output
         out_size = 3000
-        sparse_out_list = []
-        for b in range(B):
-            col = _scatter_add_1d(weighted[b], out_indices, out_size)
-            sparse_out_list.append(col)
-        sparse_out = mx.stack(sparse_out_list, axis=0)  # (B, 3000)
+        sparse_out = mx.zeros((B, out_size)).at[:, out_indices].add(weighted)  # (B, 3000)
 
         # ReLU
         sparse_out = nn.relu(sparse_out)
@@ -460,44 +426,12 @@ class MHRBodyModel(nn.Module):
         return skinned_verts, skel_state
 
 
-def _scatter_add_1d(values: mx.array, indices: mx.array, size: int) -> mx.array:
-    """Scatter-add values into a 1D array of given size.
-
-    values: (N,)
-    indices: (N,) int32
-    size: output size
-    Returns: (size,)
-
-    Note: uses numpy for the scatter-add because MLX lacks a native scatter_add op.
-    This causes a GPU->CPU->GPU round-trip per skinning call. Functionally correct
-    but a performance bottleneck for video pipelines.
-    """
-    import numpy as np
-
-    idx_np = np.array(indices, copy=False)
-    val_np = np.array(values, copy=False)
-    out_np = np.zeros(size, dtype=np.float32)
-    np.add.at(out_np, idx_np, val_np)
-    return mx.array(out_np)
-
-
 def _set_column(arr: mx.array, col: int, values: mx.array) -> mx.array:
     """Set a column in a 2D array (functional, returns new array)."""
     cols = []
     for c in range(arr.shape[1]):
         if c == col:
             cols.append(values[:, None] if values.ndim == 1 else values)
-        else:
-            cols.append(arr[:, c : c + 1])
-    return mx.concatenate(cols, axis=1)
-
-
-def _set_column_2d(arr: mx.array, col: int, values: mx.array) -> mx.array:
-    """Set a column in a 2D array where values is 1D."""
-    cols = []
-    for c in range(arr.shape[1]):
-        if c == col:
-            cols.append(values[:, None])
         else:
             cols.append(arr[:, c : c + 1])
     return mx.concatenate(cols, axis=1)

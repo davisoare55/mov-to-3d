@@ -616,7 +616,7 @@ def camera_distance(result):
         d = [v if v is not None and v > 1e-9 else None for v in d]    # colado na câmera = sem medida
         first = {}
         for t, v in enumerate(d):
-            if v is not None and states[t] not in ("ausente", "incerta"):
+            if v is not None and states[t] in ("medida", "textura", "marcada", "detectada", "recuperada", "reobservada"):
                 first.setdefault(int(shots[t]), v)
         return dict(valor=d, relativa=[v / first[int(shots[t])] if v is not None and int(shots[t]) in first else None for t, v in enumerate(d)],
                     base="1 = primeiro quadro medido da tomada", escala="estimada, não métrica")
@@ -657,6 +657,7 @@ def sole_reference(result, z):
     if vis.ndim != 2 or vis.shape[1] < 33:
         return
     p = np.asarray(body["pontos2d"])
+    interpolated = set(result.get("polimento",{}).get("oclusoes",()))
     for row in w.get("alinhamento") or []:
         if row.get("estado") != "horizonte" or row.get("rotacao") is None:
             continue
@@ -665,7 +666,7 @@ def sole_reference(result, z):
         samples = []
         for j, t in enumerate(z["linhas"][:,0].astype(int)):
             i = t-int(body.get("inicio",0))
-            if w["tomada"][t] != row["tomada"] or not 0 <= i < len(vis):
+            if w["tomada"][t] != row["tomada"] or not 0 <= i < len(vis) or t in interpolated:
                 continue
             feet = p[i,27:33]
             if not vis[i,27:33].all() or not ((feet>0)&(feet<result["tamanho"])).all():

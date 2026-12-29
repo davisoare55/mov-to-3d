@@ -43,6 +43,8 @@ class Attention(nn.Module):
             sin, cos = rope
             prefix = N - sin.shape[0]
             q, k = apply_rope(q, k, sin, cos, prefix)
+            if v.dtype == mx.float16:
+                q, k = q.astype(v.dtype), k.astype(v.dtype)
 
         out = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale)
         out = out.transpose(0, 2, 1, 3).reshape(B, N, C)
@@ -51,6 +53,8 @@ class Attention(nn.Module):
 
 class TransformerBlock(nn.Module):
     """Pre-norm transformer block with LayerScale."""
+
+    half = None  # tipo de 16 bits quando os pesos estão abertos na placa
 
     def __init__(self, embed_dim: int, num_heads: int, head_dim: int, hidden_dim: int):
         super().__init__()
@@ -64,6 +68,11 @@ class TransformerBlock(nn.Module):
     def __call__(
         self, x: mx.array, rope: tuple[mx.array, mx.array] | None = None
     ) -> mx.array:
+        if self.half is not None:       # contas pesadas em 16 bits, soma em 32
+            y = self.attention(self.norm1(x).astype(self.half), rope)
+            x = x + self.ls1(y.astype(mx.float32))
+            y = self.mlp(self.norm2(x).astype(self.half))
+            return x + self.ls2(y.astype(mx.float32))
         x = x + self.ls1(self.attention(self.norm1(x), rope))
         x = x + self.ls2(self.mlp(self.norm2(x)))
         return x

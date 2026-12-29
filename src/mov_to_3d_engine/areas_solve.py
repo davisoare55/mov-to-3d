@@ -155,6 +155,74 @@ def find_cuts(D):
     return out
 
 
+def digital_zooms(D, cuts):
+    """Separa o zoom digital dos cortes de verdade: (cortes, fator por quadro ou None).
+
+    Aproximar na montagem troca o tamanho da imagem inteira de um quadro para o outro, em volta do centro,
+    enquanto a câmera e as pessoas continuam o que já faziam. O plano é o mesmo: vira zoom, não corte.
+    """
+    O = np.asarray(D["tracks"], float)
+    n, side, c0 = O.shape[1], float(max(D["size"])), np.asarray(D["size"], float) / 2
+    back = np.asarray(D["cls"]) == FUNDO
+
+    def step(i):
+        if not 0 < i < n:
+            return None
+        a, b = O[:, i - 1] - c0, O[:, i] - c0
+        k = np.isfinite(a[:, 0]) & np.isfinite(b[:, 0])
+        if k.sum() < 40:
+            return None
+        cv2.setRNGSeed(0)
+        A, _ = cv2.estimateAffinePartial2D(a[k], b[k], ransacReprojThreshold=.0016 * side)
+        if A is None:
+            return None
+        miss = np.linalg.norm(a[k] @ A[:, :2].T + A[:, 2] - b[k], axis=1) / side
+        folks = miss[~back[k]]
+        # quanto da imagem anda junto, e quanto das pessoas continua por perto
+        return (np.array([np.log(np.hypot(A[0, 0], A[1, 0])), np.arctan2(A[1, 0], A[0, 0]), *A[:, 2] / side]),
+                np.mean(miss < .004), np.mean(folks < .012) if len(folks) >= 20 else np.nan, k.sum() / np.isfinite(a[:, 0]).sum())
+    real, zoom = [], np.ones(n)
+    for c in cuts:
+        got, sides = step(c), [s for s in map(step, [*range(c - 4, c), *range(c + 1, c + 5)]) if s]
+        jump = None
+        if got and len(sides) >= 3:
+            v, rigid, near, alive = got
+            usual = np.median([w[0] for w in sides], 0)
+            extra = v - usual
+            extra[2:] = v[2:] - np.exp(v[0]) * usual[2:]
+            calm = np.median([w[1] for w in sides])
+            if (alive > .3 and .015 < abs(extra[0]) < 1.4 and abs(extra[1]) < .01 and (abs(extra[2:]) < .01).all()
+                    and rigid > max(.45, .8 * calm) and not near < .5):
+                jump = float(np.exp(extra[0]))
+        if jump:
+            zoom[c:] *= jump
+        else:
+            real.append(int(c))
+    return real, zoom if np.ptp(zoom) else None
+
+
+def undigital(D, depth=None):
+    """As trilhas como seriam sem o zoom digital, e a profundidade que ainda sabe achá-las na imagem."""
+    g = D.get("zoom_digital")
+    if g is None:
+        return D, depth, None
+    c = np.asarray(D["size"], float) / 2
+    flat = {k: v for k, v in D.items() if k != "zoom_digital"}
+    flat["tracks"] = ((D["tracks"] - c) / g[None, :, None] + c).astype(D["tracks"].dtype)
+    if depth is not None:
+        depth = copy(depth)
+        depth.zoom = g[depth.f] * (1 if depth.zoom is None else depth.zoom)
+    return flat, depth, g
+
+
+def digital(camera, g):
+    """Devolve o zoom digital à câmera resolvida sem ele."""
+    if camera is None or g is None:
+        return camera
+    return dict(camera, zoom=np.asarray(camera["zoom"], float) * g, d=camera["d"] * g,
+                erro_px=[None if e is None else float(e * k) for e, k in zip(camera["erro_px"], g)])
+
+
 def agility(R, t, known, focal, accel=(.10, .35)):
     """Quanto afrouxar a continuidade em cada quadro (1 = calmo): giros e arrancos reais não podem ser alisados.
 
@@ -325,7 +393,9 @@ def hit(origin, rays, V, tri):
             q = np.cross(s, e1)
             v = (q @ d) / det
             t = (e2 * q).sum(1) / det
-        ok = (abs(det) > 1e-14) & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (t > 1e-6)
+        live = (abs(det) > 1e-14) & np.isfinite(u) & np.isfinite(v) & np.isfinite(t)
+        ok = np.zeros(len(det), bool)
+        ok[live] = (u[live] >= -1e-6) & (v[live] >= -1e-6) & (u[live] + v[live] <= 1 + 1e-6) & (t[live] > 1e-6)
         if ok.any():
             k = np.where(ok)[0][np.argmin(t[ok])]
             out[i] = origin + d * t[k]
@@ -364,7 +434,62 @@ def first_pose(world, pixels, K, wide=10.):
     return True, cv2.Rodrigues(turn.T @ cv2.Rodrigues(rv)[0])[0], (turn.T @ tv)[:, None]
 
 
-def solve_face(D, lens):
+def anatomy_gaps(points, known, cuts, *, limit=3):
+    """A short prediction needs two locally consistent reads of the same lane on each side."""
+    known = np.asarray(known, bool)
+    points = np.asarray(points, float)
+    n = len(known)
+    stops = set(cuts)
+    shot = np.searchsorted(sorted(stops), np.arange(n), side="right")
+    supported, events = known.copy(), []
+    finite = np.isfinite(points).all((1, 2))
+    bounds = np.flatnonzero(np.diff(np.r_[False, ~known, False]))
+    for a, b in zip(bounds[::2], bounds[1::2]):
+        if a == 0 or b == n:
+            continue
+        if shot[a - 1] != shot[b]:
+            state = "corte"
+        elif b - a > limit:
+            state = "sem_evidencia"
+        else:
+            around = np.array([a - 2, a - 1, b, b + 1])
+            if (around[0] < 0 or around[-1] >= n or not known[around].all()
+                    or not finite[around].all() or shot[around[0]] != shot[around[-1]]):
+                state = "sem_evidencia"
+            else:
+                landmarks = points[around]
+                centers = landmarks.mean(1)
+                width = np.ptp(landmarks, axis=1).max(1)
+                travel = centers[2] - centers[1]
+                advance = (b - a + 1) * np.array([centers[1] - centers[0], centers[3] - centers[2]])
+                difference = np.linalg.norm(travel - advance, axis=1).max()
+                normalized = (landmarks - centers[:, None]) / np.maximum(width[:, None, None], 1e-6)
+                shape_change = np.median(np.linalg.norm(normalized[2] - normalized[1], axis=1))
+                stable = (width.min() > 0 and width.max() <= 1.4 * width.min()
+                          and difference <= .35 * width.min() and shape_change <= .18)
+                state = "estimada" if stable else "ambigua"
+        events.append(dict(perda=int(a), retorno=int(b), estado=state))
+        if state == "estimada":
+            supported[a:b] = True
+        else:
+            stops.update((int(a), int(b)))
+    return supported, sorted(stops), events
+
+
+def anatomy_state(states, known, supported):
+    """An interpolated analytical pose is never a landmark observation."""
+    return [value if seen else "estimada" if allowed else "ausente"
+            for value, seen, allowed in zip(states, known, supported)]
+
+
+def hand_evidence_state(states, detected, supported, valid_pose, support):
+    """A generic hand detection alone does not verify the textured 3D result."""
+    state = ["detectada" if value == "medida" and (not pose or count < 3) else value
+             for value, pose, count in zip(states, valid_pose, support)]
+    return anatomy_state(state, detected, supported)
+
+
+def solve_face(D, lens, *, recovery="off"):
     L = D["face"]
     ok = np.isfinite(L[:, 0, 0])
     n = len(L)
@@ -392,6 +517,9 @@ def solve_face(D, lens):
     if ok.sum() < 3:
         return None
     idx = np.where(ok)[0]
+    if recovery != "off":
+        supported, stops, reentry = anatomy_gaps(L[:, STABLE, :2], ok, real.cuts)
+        lens.cuts = sorted(set(lens.cuts).union(stops))
     for i in np.where(~ok)[0]:
         j = idx[np.argmin(abs(idx - i))]
         R[i], t[i] = R[j], t[j]
@@ -402,6 +530,8 @@ def solve_face(D, lens):
     k = D["cls"] == ROSTO
     obs, seed = D["tracks"][k].astype(float), D["seed"][k]
     obs[:, away > 6] = np.nan   # longe de qualquer detecção, a textura pode ser de outra coisa
+    if recovery != "off":
+        obs[:, ~supported] = np.nan
     X = np.full((len(obs), 3), np.nan)
     for s in np.unique(seed):
         j = np.where(seed == s)[0]
@@ -424,8 +554,13 @@ def solve_face(D, lens):
         if state[i] == "estimada" and mesh[i] < .03 * np.ptp(L[i, :, 1]):
             state[i], err[i] = "detectada", round(float(mesh[i]), 3)
     state = real.absent(["estimada" if away[i] > 6 else v for i, v in enumerate(state)], ok)
-    return dict(tipo="rosto", R=R, t=t, vertices=S, faces=tri, estado=state, erro_px=err, pontos=good,
-                obs=obs, X=Y[:len(X)], d=d[:len(X)])
+    out = dict(tipo="rosto", R=R, t=t, vertices=S, faces=tri, estado=state, erro_px=err, pontos=good,
+               obs=obs, X=Y[:len(X)], d=d[:len(X)])
+    if recovery != "off":
+        out["estado"] = anatomy_state(state, ok, supported)
+        out["reentradas_anatomia"] = reentry
+        out["erro_px"] = [error if detected else None for error, detected in zip(err, ok)]
+    return out
 
 
 def _acceleration_rows(n, cuts):
@@ -564,13 +699,13 @@ def smooth_robust(z, seen, sigma, cuts=()):
     return x
 
 
-def solve_hands(D, lens):
+def solve_hands(D, lens, *, recovery="off"):
     """Uma solução por mão e por plano: depois de um corte é outra mão."""
     out = []
     g = lens.shots(int(D["n"]))
     for a in range(len(D["hands"])):
         for v in np.unique(g):
-            h = solve_hand(D, lens, a, g == v)
+            h = solve_hand(D, lens, a, g == v, recovery=recovery)
             if h:
                 out.append(h)
     return out
@@ -584,7 +719,7 @@ def hand_misfit(joints, world, lens):
     return np.median(np.linalg.norm(lens.project(world @ cv2.Rodrigues(rv)[0].T + tv.ravel()) - joints, axis=1))
 
 
-def solve_hand(D, lens, a, inside):
+def solve_hand(D, lens, a, inside, *, recovery="off"):
     P, W = D["hands"][a].astype(float), D["hands_world"][a].astype(float)
     P[~inside] = np.nan
     ok = np.isfinite(P[:, 0, 0])
@@ -597,6 +732,13 @@ def solve_hand(D, lens, a, inside):
     size = np.nanmedian(np.ptp(P[ok], axis=1).max(1))
     T = D["tracks"][D["cls"] == MAO][:, span].astype(float)
     cuts = [c - lo for c in lens.cuts if lo < c <= hi]
+    if recovery != "off":
+        palm = [0, 5, 9, 13, 17]
+        supported, cuts, reentry = anatomy_gaps(P[:, palm], ok, cuts)
+        T[:, ~supported] = np.nan
+        for event in reentry:
+            event["perda"] += int(lo)
+            event["retorno"] += int(lo)
     raw, rawW = P, W
     P, W, changed = fix_fingers(P, W, T, size, cuts)
     joints, support = np.zeros((m, 21, 2)), np.zeros((m, 21))
@@ -613,7 +755,9 @@ def solve_hand(D, lens, a, inside):
         joints[:, j] = path
     # Conferência por quadro. A detecção erra dedos, mas raramente a palma: se punho e nós dos
     # dedos concordam com ela, vale a textura; se fogem, a textura escorregou e vale a detecção.
-    det = np.stack([fuse_path(raw[:, j], np.full((m - 1, 2), np.nan), .02 * size, sigma_acc=.05 * size) for j in range(21)], 1)
+    det_cuts = cuts if recovery != "off" else ()
+    det = np.stack([fuse_path(raw[:, j], np.full((m - 1, 2), np.nan), .02 * size, sigma_acc=.05 * size, cuts=det_cuts)
+                    for j in range(21)], 1)
     palm, bent = np.full(m, np.nan), np.full(m, np.nan)
     for i in np.where(ok)[0]:
         palm[i] = np.linalg.norm(joints[i] - raw[i], axis=-1)[[0, 1, 2, 5, 9, 13, 17]].max() / size
@@ -641,8 +785,12 @@ def solve_hand(D, lens, a, inside):
     fast = np.convolve(speed > .06, np.ones(3), "same")[:m] > 0
     state = [("detectada" if fast[i] or alone[i] > .3 else "medida") if ok[i] else
              "textura" if support[i].mean() >= 3 and not fast[i] and alone[i] < .3 else "estimada" for i in range(m)]
-    return dict(tipo="mao", inicio=int(lo), pontos3d=P3, pontos2d=joints, estado=state, fator=1.,
-                trocas_corrigidas=changed)
+    out = dict(tipo="mao", inicio=int(lo), pontos3d=P3, pontos2d=joints, estado=state, fator=1.,
+               trocas_corrigidas=changed)
+    if recovery != "off":
+        out["estado"] = hand_evidence_state(state, ok, supported, seen, support.mean(1))
+        out["reentradas_anatomia"] = reentry
+    return out
 
 
 
@@ -662,7 +810,7 @@ def bridge_object(points, seen, way, shots):
     return out
 
 
-def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12):
+def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12, *, adaptive=True):
     """Rotação e zoom da câmera pelo cenário. Sem inventar deslocamento.
 
     start: (R, zoom) por quadro de onde a conta parte. ease: tranco tolerado por quadro, em graus e em log do zoom.
@@ -716,6 +864,8 @@ def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12):
     def sums(index, a, count):
         return np.stack([np.bincount(index, v, minlength=count) for v in a.T], 1)
 
+    stable, last_cost = 0, None
+    simple = adaptive and rounds==12 and not len(lens.cuts) and np.min(seen.sum(0))>=24
     for it in range(rounds):
         R, f = rodrigues(r), lens.f * np.exp(z)
         q = np.column_stack((xy / f[t, None], np.ones(len(t))))
@@ -746,6 +896,15 @@ def solve_camera(D, lens, hold=None, start=None, ease=(.02, .0004), rounds=12):
         x = np.c_[r, z - steps]
         dx = solve_time(H, g, x, sig, lens.cuts)
         r, z = r + dx[:, :3], z + dx[:, 3]
+        # Wait for the final robust weights. Never skip observations or whole frames.
+        if simple and it>=4:
+            step = np.max(np.linalg.norm(dx,axis=1)*(f+np.linalg.norm(lens.c)))
+            cost = np.mean(np.minimum(d2,4.))
+            settled = (last_cost is not None and cost<.55 and abs(cost-last_cost)<1e-5 and step<.001)
+            stable = stable+1 if settled else 0
+            last_cost = cost
+            if stable>=2:
+                break
     d = np.full(seen.shape, np.nan)
     d[p, t] = np.sqrt(d2)
     state, err, good = quality(d)
@@ -809,24 +968,44 @@ def region_seed(lens, O, A, center, z):
     return R, t, X, c
 
 
-def solve_surface(D, lens, frame, box, depth=None):
+def solve_surface(D, lens, frame, box, depth=None, *, evidence=None):
     """Superfície ou objeto livre marcado por um retângulo em um quadro."""
     x, y, w, h = box
     O = D["tracks"].astype(float)
     corners2d = np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], float)
-    q = O[:, frame]
-    k = np.isfinite(q[:, 0]) & (q >= [x, y]).all(1) & (q <= [x + w, y + h]).all(1)
-    if k.sum() < 8:
-        raise ValueError(f"Só {int(k.sum())} pontos na região marcada. Aumente o retângulo ou escolha outro quadro.")
-    # Uma região fica em um só tipo de superfície, para o fundo não puxar a pele.
-    O = O[D["cls"] == np.bincount(D["cls"][k]).argmax()]
-    shots = lens.shots(O.shape[1])
-    outside = shots != shots[frame]
-    O[:, outside] = np.nan
-    A, member, held = follow_region(O, frame, corners2d)
-    O = O[member]
-    if len(O) > 500:
-        O = O[np.argsort(-np.isfinite(O[..., 0]).sum(1))[:500]]
+    if evidence is None:
+        q = O[:, frame]
+        k = np.isfinite(q[:, 0]) & (q >= [x, y]).all(1) & (q <= [x + w, y + h]).all(1)
+        if k.sum() < 8:
+            raise ValueError(f"Só {int(k.sum())} pontos na região marcada. Aumente o retângulo ou escolha outro quadro.")
+        # Uma região fica em um só tipo de superfície, para o fundo não puxar a pele.
+        O = O[D["cls"] == np.bincount(D["cls"][k]).argmax()]
+        shots = lens.shots(O.shape[1])
+        outside = shots != shots[frame]
+        O[:, outside] = np.nan
+        A, member, held = follow_region(O, frame, corners2d)
+        O = O[member]
+        if len(O) > 500:
+            O = O[np.argsort(-np.isfinite(O[..., 0]).sum(1))[:500]]
+    else:
+        O = evidence.tracks.astype(float)
+        n = O.shape[1]
+        outside = lens.shots(n) != lens.shots(n)[frame]
+        held = np.array([state != "ausente" for state in evidence.states])
+        A = np.repeat(np.eye(2, 3)[None], n, 0)
+        for f in np.flatnonzero(held):
+            match = np.isfinite(O[:,f,0])
+            if match.sum() >= 3:
+                estimate, _ = cv2.estimateAffinePartial2D(O[match,frame], O[match,f], ransacReprojThreshold=3.)
+                if estimate is not None:
+                    A[f] = estimate
+        if len(O) < 10:
+            # Keep the user's actual rectangle as a nominal front-facing plane at the mark.
+            z = depth or .6
+            return dict(tipo="superficie", R=np.repeat(np.eye(3)[None],n,0), t=np.zeros((n,3)),
+                        vertices=lens.ray(corners2d)*z, faces=np.array([[0,1,2],[0,2,3]]),
+                        estado=evidence.states, estado_2d=evidence.states, erro_px=[None]*n, pontos=[0]*n, obs=O,
+                        marca=dict(quadro=frame, caixa=[float(v) for v in box]), recuperacao=evidence.report)
     z = depth or .6
     R, t, X, c = region_seed(lens, O, A, [x + w / 2, y + h / 2], z)
     R, t, Y, d = rigid_bundle(lens, R, t, X, O, np.ones(len(X)), rounds=20, prior=.05 * z)
@@ -834,6 +1013,12 @@ def solve_surface(D, lens, frame, box, depth=None):
     state = ["medida" if g >= 6 and m else "estimada" for g, m in zip(good, held)]
     for i in np.flatnonzero(outside):
         state[i] = "ausente"
+    if evidence is not None:
+        for i, verified in enumerate(evidence.states):
+            if verified in ("marcada", "ausente"):
+                state[i] = verified
+            elif verified == "recuperada" and state[i] == "medida":
+                state[i] = "recuperada"
     # O contorno nasce da marca: cada canto é o raio dela no plano que tem mais pontos.
     from areas_static import main_plane, on_plane
     P = Y @ R[frame].T + t[frame]
@@ -847,7 +1032,8 @@ def solve_surface(D, lens, frame, box, depth=None):
     corners = (corners - t[frame]) @ R[frame]
     return dict(tipo="superficie", R=R, t=t, vertices=corners, faces=np.array([[0, 1, 2], [0, 2, 3]]),
                 estado=state, erro_px=err, pontos=good, obs=O, X=Y, d=d,
-                marca=dict(quadro=int(frame), caixa=[float(v) for v in box]))
+                marca=dict(quadro=int(frame), caixa=[float(v) for v in box]),
+                **({"recuperacao": evidence.report, "estado_2d": evidence.states} if evidence is not None else {}))
 
 
 def link_hands(face, hands, lens, fps):
@@ -878,7 +1064,7 @@ def link_hands(face, hands, lens, fps):
             h["contato"] = dict(ponta=best[0], quadros=(np.where(best[1])[0] + a).tolist(), origem="inferido")
 
 
-def solve_point(D, lens, anchors, face=None):
+def solve_point(D, lens, anchors, face=None, *, evidence=None):
     """Um ponto escolhido no olho (ponta do dedo, pinta, objeto pequeno) seguido no trecho inteiro.
 
     anchors: [(quadro, x, y)]. Um basta; outros corrigem trechos difíceis. A posição marcada manda.
@@ -889,37 +1075,42 @@ def solve_point(D, lens, anchors, face=None):
     for f, x, y in anchors:
         det[int(f)] = x, y
     f0 = int(anchors[0][0])
-    T = D["tracks"].astype(float)
-    d = np.linalg.norm(T[:, f0] - det[f0], axis=1)
-    near = np.argsort(np.where(np.isfinite(d), d, 1e9))[:7]
-    near = near[np.isfinite(d[near]) & (d[near] < .06 * side)]
-    cls = np.bincount(D["cls"][near]).argmax() if len(near) else -1   # não mistura o dedo com a pele atrás dele
-    T = T[D["cls"] == cls]
-    path = np.full((n, 2), np.nan)
-    seeds = sorted(int(a[0]) for a in anchors)
-    path[:] = det[f0]
-    count = np.zeros(n, int)
-    # Semente encadeada a partir da âncora, depois ajuste global de ida e volta.
-    for step in (1, -1):
-        for i in range(f0 + step, n if step == 1 else -1, step):
-            q = T[:, i - step]
-            k = np.where(np.isfinite(q[:, 0]) & np.isfinite(T[:, i, 0]))[0]
-            e = np.linalg.norm(q[k] - path[i - step], axis=1)
-            o = np.argsort(e)[:10]
-            k = k[o[e[o] < .06 * side]]
-            path[i] = path[i - step] + (np.median(T[k, i] - q[k], 0) if len(k) >= 3 else 0)
-    for _ in range(2):
-        flow, count = local_flow(T, path, .06 * side, 10)
-        path = fuse_path(det, flow, .5, cuts=lens.cuts)
-    path[seeds] = det[seeds]
-    if not len(T):
-        path = np.stack([np.interp(np.arange(n),seeds,det[seeds,j]) for j in (0,1)],1)
+    if evidence is None:
+        T = D["tracks"].astype(float)
+        d = np.linalg.norm(T[:, f0] - det[f0], axis=1)
+        near = np.argsort(np.where(np.isfinite(d), d, 1e9))[:7]
+        near = near[np.isfinite(d[near]) & (d[near] < .06 * side)]
+        cls = np.bincount(D["cls"][near]).argmax() if len(near) else -1   # não mistura o dedo com a pele atrás dele
+        T = T[D["cls"] == cls]
+        path = np.full((n, 2), np.nan)
+        seeds = sorted(int(a[0]) for a in anchors)
+        path[:] = det[f0]
+        count = np.zeros(n, int)
+        # Semente encadeada a partir da âncora, depois ajuste global de ida e volta.
+        for step in (1, -1):
+            for i in range(f0 + step, n if step == 1 else -1, step):
+                q = T[:, i - step]
+                k = np.where(np.isfinite(q[:, 0]) & np.isfinite(T[:, i, 0]))[0]
+                e = np.linalg.norm(q[k] - path[i - step], axis=1)
+                o = np.argsort(e)[:10]
+                k = k[o[e[o] < .06 * side]]
+                path[i] = path[i - step] + (np.median(T[k, i] - q[k], 0) if len(k) >= 3 else 0)
+        for _ in range(2):
+            flow, count = local_flow(T, path, .06 * side, 10)
+            path = fuse_path(det, flow, .5, cuts=lens.cuts)
+        path[seeds] = det[seeds]
+        if not len(T):
+            path = np.stack([np.interp(np.arange(n),seeds,det[seeds,j]) for j in (0,1)],1)
+        state = ["marcada" if i in seeds else "textura" if count[i] >= 3 else "estimada" for i in range(n)]
+        state = lens.absent(state, np.isfinite(det[:,0]))
+    else:
+        path, state = evidence.position, evidence.states
     P3, touch = np.zeros((n, 3)), np.zeros(n, bool)
     normal = np.tile([0., 0., -1.], (n, 1))
     z = np.full(n, np.nan)
     if face:
         hh = np.linalg.norm(np.diff(lens.project(face["vertices"][[10, 152]] @ face["R"][f0].T + face["t"][f0]), axis=0))
-        for i in range(n):
+        for i in np.flatnonzero(np.isfinite(path[:,0])):
             V = face["vertices"] @ face["R"][i].T + face["t"][i]
             p, m = hit(np.zeros(3), lens.ray(path[i][None]), V, face["faces"])
             e = np.linalg.norm(lens.project(V) - path[i], axis=1)
@@ -930,8 +1121,10 @@ def solve_point(D, lens, anchors, face=None):
     seen = np.isfinite(z)
     z = np.interp(np.arange(n), np.where(seen)[0], z[seen]) if seen.any() else np.full(n, .6)
     P3 = lens.ray(path) * z[:, None]
-    state = ["marcada" if i in seeds else "textura" if count[i] >= 3 else "estimada" for i in range(n)]
-    return dict(tipo="ponto", pontos3d=P3, pontos2d=path, normal=normal, sobre_rosto=touch.tolist(), estado=lens.absent(state, np.isfinite(det[:,0])))
+    if evidence is not None:
+        P3[~np.isfinite(path[:, 0])] = np.nan
+    return dict(tipo="ponto", pontos3d=P3, pontos2d=path, normal=normal, sobre_rosto=touch.tolist(), estado=state,
+                **({"recuperacao": evidence.report} if evidence is not None else {}))
 
 
 BODY_BONES = [(11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24), (23, 24), (23, 25), (25, 27),
@@ -972,6 +1165,59 @@ def steady_path(lens, R, t, X, op, ot, target, step, rounds=12):
     # O primeiro quadro continua sendo a origem.
     R0, C0 = R[0].copy(), C[0].copy()
     return R @ R0.T, -np.einsum("tij,tj->ti", R, C - C0), (X - C0) @ R0.T
+
+
+class Gram:
+    """Y Y' de uma matriz com um bloco (kinds x 3) para cada ponto visto em cada quadro, o resto zero.
+
+    Os pontos entram na ordem em que aparecem: cada grupo só multiplica os quadros em que existe.
+    Com placa NVIDIA a conta é feita nela, em 64 bits; se ela falhar, o processador continua.
+    """
+    def __init__(self, seen, kinds, ot, op, few=128):
+        m = seen.shape[1]
+        a, z = seen.argmax(1), m - seen[:, ::-1].argmax(1)
+        order = np.lexsort((z, a))
+        self.at, self.shape = (ot, np.argsort(order)[op]), (m, kinds, len(seen), 3)
+        a, z = a[order], z[order]
+        self.parts = [(slice(kinds * a[i:i + few].min(), kinds * z[i:i + few].max()), slice(3 * i, 3 * (i + few))) for i in range(0, len(a), few)]
+        self.card = self.host = None
+        try:
+            import areas_host
+            if areas_host.device() == "cuda" and len(seen) > 500:
+                import torch
+                self.card = torch.zeros(self.shape, dtype=torch.float64, device="cuda")
+                self.at_card = [torch.as_tensor(i, device="cuda") for i in self.at]
+        except Exception:
+            self.card = None
+
+    def __call__(self, B):
+        if self.card is not None:
+            try:
+                import torch
+                self.card.transpose(1, 2)[tuple(self.at_card)] = torch.as_tensor(np.ascontiguousarray(B), device="cuda")
+                return self._sum(self.card, torch.zeros((self.shape[0] * self.shape[1],) * 2, dtype=torch.float64, device="cuda")).cpu().numpy()
+            except Exception:       # sem memória ou placa desligada: segue no processador
+                self.card = None
+        if self.host is None:
+            self.host = np.zeros(self.shape)
+        self.host.swapaxes(1, 2)[self.at] = B
+        return self._sum(self.host, np.zeros((self.shape[0] * self.shape[1],) * 2))
+
+    def _sum(self, blocks, S):
+        Y = blocks.reshape(len(S), -1)
+        for f, p in self.parts:
+            y = Y[f, p]
+            S[f, f] += y @ y.T
+        return S
+
+
+def solve_firm(S, b):
+    """S x = b para S simétrica e positiva; se não for, a conta geral."""
+    from scipy.linalg import LinAlgError, cho_factor, cho_solve
+    try:
+        return cho_solve(cho_factor(S, lower=True, check_finite=False), b, check_finite=False)
+    except LinAlgError:
+        return np.linalg.solve(S, b)
 
 
 def solve_travel(D, lens, depth, hold=None, rounds=22, zoom=False, start=None):
@@ -1051,7 +1297,6 @@ def solve_travel(D, lens, depth, hold=None, rounds=22, zoom=False, start=None):
         byp = np.argsort(op, kind="stable")
         first = np.searchsorted(op[byp], np.arange(len(X)))
         target = o[op, ot]
-        np_ = len(X)
 
         def cost(r, t, X, c, s_):
             Rk = rodrigues(r)
@@ -1077,9 +1322,7 @@ def solve_travel(D, lens, depth, hold=None, rounds=22, zoom=False, start=None):
         iv = 1 / (.35 * np.maximum(X0[:, 2], .1 * zs))**2
         # Mesmo conjunto de observações em todas as iterações. Os blocos
         # ausentes ficam zerados, os presentes são substituídos por inteiro.
-        blocks = np.zeros((m, kinds, np_, 3))
-        Y = blocks.reshape(kinds * m, -1)
-        by_frame = blocks.swapaxes(1, 2)
+        gram = Gram(seen, kinds, ot, op)
         current, settled = None, False
         it, stop = -1 if start is None or start.get("solto") else 5, rounds
         while it + 1 < stop or not shaky:
@@ -1137,8 +1380,7 @@ def solve_travel(D, lens, depth, hold=None, rounds=22, zoom=False, start=None):
             b = points(yu * e[:, :1] + yv * e[:, 1:]) + (X - X0) * iv[:, None]
             Vi = np.linalg.inv(V)
             L = np.linalg.cholesky(Vi)
-            by_frame[ot, op] = W @ L[op]
-            S = Y @ Y.T
+            S = gram(W @ L[op])
             S *= -1
             x = np.c_[r, t, s_][:, :kinds]
             q = np.arange(m) * kinds
@@ -1154,7 +1396,7 @@ def solve_travel(D, lens, depth, hold=None, rounds=22, zoom=False, start=None):
             S[:, :kinds] = 0
             S[range(kinds), range(kinds)] = 1    # o primeiro quadro é a origem
             rhs[0] = 0
-            dx = np.linalg.solve(S, rhs.ravel()).reshape(m, kinds)
+            dx = solve_firm(S, rhs.ravel()).reshape(m, kinds)
             dX = -np.einsum("pij,pj->pi", Vi, b + points(np.einsum("kij,ki->kj", W, dx[ot])))
             # rotação composta à esquerda
             rn = np.stack([rvec(u) for u in rodrigues(dx[:, :3]) @ Rk])
@@ -1167,7 +1409,7 @@ def solve_travel(D, lens, depth, hold=None, rounds=22, zoom=False, start=None):
                 settled = it > 8 and (C - C2) < 1e-4 * C
             else:
                 lam *= 8
-        del Y, blocks, by_frame
+        del gram
         _, Rk, RX, P, z, e, d = current if rounds > 6 else cost(r, t, X, 1.2, s_)
         if rounds > 6:
             Rk, t, X = steady_path(lens, Rk, t, X, op, ot, unzoom(target, s_[ot][:, None]) if zoom else target, .0015 / depth.scale[ks[0]])
@@ -1266,6 +1508,86 @@ def place_points(O, lens, walk, use):
     return best
 
 
+def prefer_fixed_zoom(zoom, moving, fixed):
+    common = np.isfinite(moving) & np.isfinite(fixed)
+    if common.sum() < 30 or common.sum() < .95 * np.isfinite(moving).sum():
+        return False
+    a, b = (np.percentile(e[common], [50, 90]) for e in (moving, fixed))
+    if b[1] > max(1., 1.15 * a[1]):
+        return False
+    return np.ptp(np.log(zoom)) < .04 or a[0] >= .9 * b[0]
+
+
+def doubtful_zoom(D, lens, depth, hold, camera, least=.03, same=1.06):
+    """Aproximar a lente e recuar a câmera se confundem neste trecho?
+
+    Parte de um zoom bem diferente. Se a conta parar em outra lente e prever quase tão bem as leituras
+    reservadas, a imagem sozinha não decide, e o resultado precisa dizer isso.
+    """
+    z = np.log(np.asarray(camera["zoom"], float))
+    if np.ptp(z) < .04:
+        return False
+    O = D["tracks"][D["cls"] == FUNDO].astype(float)
+    held = hold[D["cls"] == FUNDO]
+    miss = lambda c: np.where(held, travel_misfit(c, lens, O), np.nan)
+    old = miss(camera)
+    for k in (0., 2.):
+        other = solve_travel(D, lens, depth, hold, zoom=True, start=dict(camera, zoom=np.exp(k * z)))
+        if other is None:
+            continue
+        apart = np.log(np.asarray(other["zoom"], float)) - z
+        new = miss(other)
+        both = np.isfinite(old) & np.isfinite(new)
+        if both.any() and np.ptp(apart) > least and np.median(new[both]) < same * np.median(old[both]):
+            return True
+    return False
+
+
+def zoom_jumps(D, whole, lens, depth, hold, camera, k):
+    """Zoom digital troca de um quadro para o outro; a suavidade deixa o quadro da troca no meio do caminho.
+
+    Lê o zoom direto nos pontos, solta a suavidade só onde houve salto e aceita só se prever melhor o que não viu.
+    """
+    O, held = whole[k].astype(float), hold[k]
+    z = np.log(np.asarray(camera["zoom"], float))
+    q = O - lens.c
+    off = np.where(held, np.nan, travel_misfit(camera, lens, O))
+    read, pose = z.copy(), dict(camera)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        frame = np.nanmedian(off, 0)
+        bad = frame > max(1.5, 3 * np.nanmedian(frame))
+        if not bad.any() or bad.mean() > .2:
+            return camera
+        # A posição do quadro ruim também foi puxada pelo zoom errado: usa a dos vizinhos bons.
+        good, every = np.flatnonzero(~bad), np.arange(len(z))
+        near = lambda v: np.stack([np.interp(every, good, c) for c in np.asarray(v)[good].reshape(len(good), -1).T], 1).reshape(np.shape(v))
+        U, _, V = np.linalg.svd(near(camera["R"]))
+        pose["R"] = np.where(bad[:, None, None], U @ V, camera["R"])
+        pose["t"] = np.where(bad[:, None], near(camera["t"]), camera["t"])
+        P = lens.project(np.einsum("tij,pj->pti", pose["R"], camera["X"]) + pose["t"]) - lens.c
+        size = (P * P).sum(-1)
+        ratio = np.where(~held & (size > (.1 * max(D["size"]))**2), (P * q).sum(-1) / size, np.nan)
+        for f in np.flatnonzero(bad):
+            r = ratio[:, f][np.isfinite(ratio[:, f]) & (ratio[:, f] > .05)]
+            if f and len(r) >= 24 and np.median(abs(np.log(r / np.median(r)))) < .03:
+                read[f] = np.log(np.median(r))
+    if np.abs(read - z).max() < .015:
+        return camera
+    changed = np.abs(read - z) >= .015
+    T = D["tracks"].copy()
+    T[:, changed] = whole[:, changed]
+    trial = solve_travel(dict(D, tracks=T), lens, depth, hold, zoom=True, start=dict(pose, zoom=np.exp(read), solto=True))
+    if trial is None:
+        return camera
+    old, new = (np.where(held, travel_misfit(c, lens, O), np.nan) for c in (camera, trial))
+    both = np.isfinite(old) & np.isfinite(new)
+    here, rest = both & changed, both & ~changed
+    if here.sum() < 8 or np.median(new[here]) > .7 * np.median(old[here]) or rest.any() and np.median(new[rest]) > 1.03 * np.median(old[rest]):
+        return camera
+    return trial
+
+
 def steadfast(D, lens, depth, hold, walk, limits=(8., 4., 2.5), least=40, ready=False):
     """Fundo com gente e pano se mexendo: fica só com o que se comporta como parado, e confere se a lente mudou.
 
@@ -1324,13 +1646,19 @@ def steadfast(D, lens, depth, hold, walk, limits=(8., 4., 2.5), least=40, ready=
     O = data["tracks"][k].astype(float)
     error = lambda c: travel_misfit(c, lens, O)[hold[k]]
     judge = distant if fits(distant) is not None else np.ones(len(k), bool)
-    reach = lambda c: np.nanmedian(travel_misfit(c, lens, O)[judge][hold[k][judge]])
+    # Mesmo uma deriva grande pode ser deslocamento confundido com zoom.
+    # Compare nas mesmas trilhas reservadas, inclusive nas tomadas longas.
     best = lens_moves
-    if np.ptp(np.log(lens_moves["zoom"])) < .15:
-        # Lente quase parada: só acredita no zoom se a câmera sem zoom errar mais.
-        plain = solve_travel(data, lens, depth, hold, start=dict(walk, zoom=np.ones(len(walk["zoom"]))))
-        if plain is not None and (np.ptp(np.log(lens_moves["zoom"])) < .04 or reach(lens_moves) > .9 * reach(plain)):
+    plain = solve_travel(data, lens, depth, hold, start=dict(walk, zoom=np.ones(len(walk["zoom"]))))
+    if plain is not None:
+        reserved = hold[k] & judge[:, None]
+        moving, fixed = (travel_misfit(c, lens, O)[reserved] for c in (lens_moves, plain))
+        if prefer_fixed_zoom(lens_moves["zoom"], moving, fixed):
             best = plain
+    if best is lens_moves:
+        whole = D["tracks"].copy()      # no quadro do salto as leituras certas foram descartadas como escorregão
+        whole[k[~keep]] = np.nan
+        best = zoom_jumps(data, whole, lens, depth, hold, best, k)
     return (best, float(1 - keep.sum() / max((count >= 3).sum(), 1))), error(best)
 
 
@@ -1352,6 +1680,13 @@ def hidden_focal(camera, lens):
 
 def reinforce(D, lens, depth, camera, extra):
     """Refaz a câmera com pontos novos de coisas paradas. Devolve (câmera, dados) ou None se o cenário piorar."""
+    given = D
+    D, depth, g = undigital(D, depth)
+    if g is not None:
+        c = lens.c
+        got = reinforce(D, lens, depth, dict(camera, zoom=np.asarray(camera["zoom"], float) / g, d=camera["d"] / g),
+                        ((extra - c) / g[None, :, None] + c).astype(extra.dtype))
+        return got and (digital(got[0], g), dict(got[1], tracks=np.concatenate([given["tracks"], extra]), zoom_digital=g))
     k = np.flatnonzero(D["cls"] == FUNDO)
     used = np.isfinite(camera["d"]).any(1)
     before = travel_misfit(camera, lens, D["tracks"][k].astype(float))
@@ -1371,7 +1706,10 @@ def reinforce(D, lens, depth, camera, extra):
     if not both.any() or np.median(after[both]) > 1.15 * np.median(before[both]):
         return None
     keep = {a: camera[a] for a in ("teste_px", "tomadas", "movimento") if a in camera}
-    return dict(new, **keep), dict(D, tracks=tracks, cls=cls)
+    data = dict(D, tracks=tracks, cls=cls)
+    if "indice_original" in D:              # negativo: ponto novo, que não existe na lista do vídeo
+        data["indice_original"] = np.r_[D["indice_original"], -1 - np.arange(len(extra))]
+    return dict(new, **keep), data
 
 
 def _excerpt(D, depth, a, b):
@@ -1382,16 +1720,20 @@ def _excerpt(D, depth, a, b):
     for k in ("D", "E", "scale"):
         setattr(d, k, getattr(depth, k)[q])
     d.f, d.n, d.cuts = depth.f[q] - a, b - a, ()
+    d.zoom = None if depth.zoom is None else depth.zoom[q]
     return dict(D, tracks=O[keep], cls=D["cls"][keep]), d
 
 
-def proven_focal(D, lens, depth, span=150, log=print):
+def proven_focal(D, lens, depth, span=150, log=print, known=None):
     """Distância focal que melhor prevê pontos escondidos da conta. None quando a da foto já serve.
 
     Procura num trecho curto e só aceita se outro trecho, que não participou da busca, concordar.
+    known: focal que a câmera gravou no arquivo. O recorte da estabilização só fecha o quadro a partir dela;
+    por ser uma segunda fonte, basta um ganho menor, desde que os dois trechos concordem.
     """
     if depth is None or getattr(depth, "E", None) is None:
         return None
+    D, depth, _ = undigital(D, depth)
     ends = [0, *lens.cuts, D["tracks"].shape[1]]
     a, b = max(zip(ends, ends[1:]), key=lambda v: v[1] - v[0])
     span = min(span, (b - a) // 2)
@@ -1429,6 +1771,28 @@ def proven_focal(D, lens, depth, span=150, log=print):
         return 1 - y.sum() / max(x.sum(), 1e-9), float((y.sum(0) < x.sum(0))[some].mean())
 
     first, second = tests
+
+    def near_known():
+        if not known or not .3 < known / lens.f < 3.4:
+            return None
+        crops = np.array([1., 1.08, 1.17, 1.27]) * known / lens.f
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda q: errors(*q), [(t, m) for t in tests for m in (1., *crops)]))
+        total = lambda m: sum(gain(t, m)[0] for t in tests)
+        y = np.array([total(m) for m in crops])
+        if not np.isfinite(y).all():
+            return None
+        i = int(y.argmax())
+        m = crops[i]
+        if 0 < i < len(crops) - 1:
+            x = np.log(crops)
+            bend = np.polyfit(x[i-1:i+2] - x[i], y[i-1:i+2], 2)
+            m = float(np.exp(x[i] - bend[1] / (2 * bend[0]))) if bend[0] < 0 else m
+        (g1, f1), (g2, f2) = gain(first, m), gain(second, m)
+        log(f"Lente do arquivo: {known:.0f} px; com o recorte {lens.f * m:.0f}; o erro escondido muda {-100*g1:.1f}% e {-100*g2:.1f}%")
+        return lens.f * m if min(g1, g2) > .005 and min(f1, f2) > .5 and abs(np.log(m)) > .02 else None
+
     score = lambda m: gain(first, m)[0] if m != 1. else 0.
     best, step = 1., 1.18
     # As quatro contas que quase sempre são pedidas, ao mesmo tempo: são independentes e o resultado é o mesmo.
@@ -1444,7 +1808,7 @@ def proven_focal(D, lens, depth, span=150, log=print):
         if best != 1.:
             break
     if best == 1.:
-        return None
+        return near_known()
     x = np.log([best / step, best, best * step])
     y = np.array([-score(m) for m in (best / step, best, best * step)])
     if np.isfinite(y).all():      # fundo da parábola entre os três vizinhos
@@ -1452,7 +1816,7 @@ def proven_focal(D, lens, depth, span=150, log=print):
         best = top if best / step < top < best * step and score(top) > score(best) else best
     (g1, f1), (g2, f2) = gain(first, best), gain(second, best)
     log(f"Prova da lente: {lens.f:.0f} para {lens.f * best:.0f} px; o erro escondido muda {-100*g1:.0f}% e {-100*g2:.0f}%")
-    return lens.f * best if min(g1, g2) > .15 and min(f1, f2) > .75 else None
+    return lens.f * best if min(g1, g2) > .15 and min(f1, f2) > .75 else near_known()
 
 
 def relens(camera, ratio, cuts=()):
@@ -1521,6 +1885,9 @@ def choose_camera(D, lens, depth, start=None):
     start: câmera destas mesmas trilhas, já resolvida com outra lente (relens). Poupa recomeçar do zero.
     As leituras reservadas são sorteadas sempre iguais, então ela também nunca as viu.
     """
+    D, depth, g = undigital(D, depth)
+    if g is not None:
+        return digital(choose_camera(D, lens, depth, start and dict(start, zoom=np.asarray(start["zoom"], float) / g)), g)
     has_depth = depth is not None and getattr(depth, "E", None) is not None
     hold = np.random.default_rng(0).random(D["tracks"].shape[:2]) < .12 if has_depth else None
     D = camera_background(D, lens, depth, hold)
@@ -1586,6 +1953,9 @@ def choose_camera(D, lens, depth, start=None):
                    zoom=np.where(go, walk["zoom"], spin["zoom"]), estado=state, erro_px=err, pontos=good,
                    deslocamento=walk["deslocamento"], X=X, d=d)
     out["movimento"] = "misto" if go.any() and not go.all() else "anda" if go.all() else "gira"
+    if go.all() and doubtful_zoom(D, lens, depth, hold, walk):
+        for take in takes:
+            take["ressalva"] = take["ressalva"] or "zoom e avanço da câmera se confundem neste trecho, tamanho e distância podem variar"
     return dict(out, teste_px=test, tomadas=takes)
 
 
@@ -1683,7 +2053,7 @@ class Depth:
         return np.exp(out)
 
 
-def solve_body(D, lens, depth=None, face=None):
+def solve_body(D, lens, depth=None, face=None, *, recovery="off"):
     P, W, S = D["body"].astype(float), D["body_world"].astype(float), D["body_score"]
     ok = np.isfinite(P[:, 0, 0])
     if ok.sum() < 3 or ok.sum() < .3 * (np.ptp(np.flatnonzero(ok)) + 1):
@@ -1692,13 +2062,20 @@ def solve_body(D, lens, depth=None, face=None):
     size = np.nanmedian(np.ptp(P[ok], axis=1).max(1))
     T = D["tracks"][D["cls"] != FUNDO].astype(float)
     J, vis = np.zeros((n, 33, 2)), S > .5
+    cuts = lens.cuts
+    if recovery != "off":
+        vis &= ok[:, None]
+        torso = [11, 12, 23, 24]
+        landmarks = np.where(vis[:, torso, None], P[:, torso], np.nan)
+        supported, cuts, reentry = anatomy_gaps(landmarks, ok, cuts)
+        T[:, ~supported] = np.nan
     for j in range(33):
         det = np.where(vis[:, j, None] & ok[:, None], P[:, j], np.nan)
         if np.isfinite(det[:, 0]).sum() < 3:
             det = P[:, j]
         path = np.stack([np.interp(np.arange(n), np.where(np.isfinite(det[:, 0]))[0], det[np.isfinite(det[:, 0]), a]) for a in (0, 1)], 1)
         flow, _ = local_flow(T, path, .05 * size)
-        J[:, j] = fuse_path(det, flow, .012 * size, cuts=lens.cuts)
+        J[:, j] = fuse_path(det, flow, .012 * size, cuts=cuts)
     z = np.full((n, 33), np.nan)
     for i in np.where(ok)[0]:
         k = vis[i]
@@ -1709,8 +2086,8 @@ def solve_body(D, lens, depth=None, face=None):
     seen = np.isfinite(z[:, 0])
     if seen.sum() < 3:
         return None
-    zc = smooth_robust(np.nan_to_num(z.mean(1)), seen, .004, lens.cuts)
-    rel = np.stack([smooth_robust(np.nan_to_num(z[:, j] - z.mean(1)), seen, .004, lens.cuts) for j in range(33)], 1)
+    zc = smooth_robust(np.nan_to_num(z.mean(1)), seen, .004, cuts)
+    rel = np.stack([smooth_robust(np.nan_to_num(z[:, j] - z.mean(1)), seen, .004, cuts) for j in range(33)], 1)
     Z = zc[:, None] + rel
     factor = 1.
     if face:
@@ -1725,8 +2102,12 @@ def solve_body(D, lens, depth=None, face=None):
     P3 = lens.ray(J) * (Z * factor)[..., None]
     dist = np.abs(np.arange(n)[:,None] - np.flatnonzero(ok)).min(1)
     state = lens.absent(["medida" if o else "estimada" if d<=5 else "ausente" for o,d in zip(ok,dist)], ok)
-    return dict(tipo="corpo", pontos3d=P3, pontos2d=J, visivel=vis.astype(int), ossos=np.array(BODY_BONES), inicio=0,
-                estado=state, fator=factor)
+    out = dict(tipo="corpo", pontos3d=P3, pontos2d=J, visivel=vis.astype(int), ossos=np.array(BODY_BONES), inicio=0,
+               estado=state, fator=factor)
+    if recovery != "off":
+        out["estado"] = anatomy_state(["medida" if g else "detectada" for g in seen], ok, supported)
+        out["reentradas_anatomia"] = reentry
+    return out
 
 
 def hand_depth(hands, depth):

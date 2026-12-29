@@ -60,3 +60,12 @@ def test_collapsed_tracks_do_not_throw_or_emit_invalid_zoom():
     D["tracks"][:] = 20
     c = S.solve_camera(D, lens)
     assert np.isfinite(c["zoom"]).all()
+
+
+def test_large_unproven_zoom_requires_common_background():
+    z = np.linspace(1., .77, 100)
+    e = np.ones(100)
+    assert S.prefer_fixed_zoom(z, e, e*1.05)
+    assert not S.prefer_fixed_zoom(z, e, e*2)
+    assert not S.prefer_fixed_zoom(z, e, np.r_[e[:80], np.full(20,np.nan)])
+    assert not S.prefer_fixed_zoom(z, e, np.r_[e[:80], e[:20]*3])

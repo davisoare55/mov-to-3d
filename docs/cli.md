@@ -11,6 +11,8 @@ Run commands from the repository with `uv run mov-to-3d`, or call `.venv/bin/mov
 | `summary RESULT.json` | What was measured |
 | `gaussians VIDEO RESULT.json OUTPUT.ta4d [--light]` | Builds the moving 3D scene |
 | `blender VIDEO RESULT.json OUTPUT.blend [--gaussians FILE.ta4d]` | Saves an editable scene |
+| `after VIDEO RESULT.json OUTPUT.jsx` | Exports an editable After Effects camera and nulls. The script references the video. |
+| `fusion RESULT.json OUTPUT.setting` | Exports 2D projections with visibility keys for Fusion. |
 | `mcp --allow FOLDER` | Local server for [AI agents](agents.md) |
 
 ## Options of `track`
@@ -25,7 +27,13 @@ Run commands from the repository with `uv run mov-to-3d`, or call `.venv/bin/mov
 | `--surface FRAME,X,Y,W,H` | A flat region, in pixels. Can be repeated |
 | `--point FRAME,X,Y` | One point, in pixels. Can be repeated |
 | `--quality light\|standard\|maximum` | More quality takes longer |
-| `--focal-px N` | Focal length in pixels, if you know it |
+| `--profile auto\|product\|sports\|organic\|street` | Search list for automatic tracking. Add other targets with `--names` |
+| `--focal-px N` or `--focal-mm N` | Pixels, or equivalent focal length on a 36 mm long edge. Choose one |
+| `--recovery auto\|dense\|off` | Combine reference and dense matches, use dense matches only, or retain classic matching |
+| `--flexible NAME` | Treat a named target as deformable. Repeat for other targets |
+| `--reference result.json` | Add static landmarks only if a second view validates the alignment |
+| `--anchor-check`, `--fine-depth` | Check camera changes with held-out points, or sample depth more often |
+| `--no-solids`, `--no-deformable`, `--no-share`, `--no-maps` | Turn off individual automatic steps |
 | `--ground auto\|none\|Superficie_1` | How to level the floor |
 
 In marks, frame 0 is the start of the range.

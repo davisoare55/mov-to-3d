@@ -7,18 +7,18 @@
 5. areas_learn ajusta tudo aos quadros reais.
 """
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
-import warnings
 
 import cv2
 import numpy as np
 
+import areas_host
 import areas_gaussians as G
 import areas_mesh
+from areas_clip import seek
 
 EVERY = 5            # quadros entre mapas de profundidade
 PIXELS = 4.          # movimento, em pixels de trabalho, entre dois instantes de nascimento
@@ -31,7 +31,7 @@ LONGEST = 12.        # duração máxima, em quadros, de um gaussian de vida cur
 def read(video, first, n):
     """Quadros na largura de trabalho, limitada também pelo volume de pixels do trecho."""
     cap = cv2.VideoCapture(str(video))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+    seek(cap, first, video)
     frames = []
     try:
         while len(frames) < n:
@@ -56,13 +56,13 @@ def look(frames, cache, names=("person",), log=print):
     path = Path(cache) / f"film-{digest(images, keys.tolist(), ask.tolist(), list(names))}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
-        python = os.environ.get("MOV_TO_3D_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
+        python = str(areas_host.vision_python())
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             np.save(tmp / "k.npy", images)
             (tmp / "j.json").write_text(json.dumps(dict(frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"), names=list(names), look=ask.tolist(),
                                                         depth=str(MODELS / "da3-small"), sam=str(MODELS / "sam31-mlx"), score=.4)))
-            r = subprocess.run([python, str(here.with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
+            r = subprocess.run([python, str(here.with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None, env=areas_host.vision_env())
             if r.returncode:
                 raise RuntimeError(r.stderr.strip()[-400:])
             with np.load(tmp / "o.npz") as o:
@@ -128,6 +128,17 @@ def doubt(a, b, size, area):
     far = da >= max(1e-6, np.median(da))
     pairs = np.median(db[far] / da[far]) if far.any() else size
     return max(0., min(abs(np.log(size / max(r, 1e-6))) for r in (pairs, area)) - .1)
+
+
+def middle(stack):
+    """Mediana da pilha sem contar os NaN, e quantos valores havia em cada lugar. É o np.nanmedian, dezenas de vezes mais rápido."""
+    import torch
+    x = torch.from_numpy(np.stack(stack))
+    x = x.cuda() if torch.cuda.is_available() else x
+    many = (~x.isnan()).sum(0)
+    x = torch.where(x.isnan(), torch.inf, x).sort(0).values
+    low, high = (x.gather(0, k.clamp_min(0)[None])[0] for k in ((many - 1) // 2, many // 2))
+    return torch.where(many > 0, (low + high) / 2, torch.nan).cpu().numpy(), many.cpu().numpy()
 
 
 class Motion:
@@ -270,11 +281,9 @@ class Motion:
                 slip.append(np.where(ok, np.hypot(u - x, v - y), np.nan))
         if len(tint) < 4:
             return np.zeros_like(on)
-        with np.errstate(all="ignore"), warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            seen = np.isfinite(np.array([c[..., 0] for c in tint])).sum(0) >= 4
-            tint = np.where(seen, np.abs(here - np.nanmedian(tint, 0)).max(2), 0.)
-            slip = np.nan_to_num(np.nanmedian(slip, 0)) if slip else np.zeros(on.shape)
+        color, many = middle(tint)
+        tint = np.where(many[..., 0] >= 4, np.abs(here - color).max(2), 0.)
+        slip = np.nan_to_num(middle(slip)[0]) if slip else np.zeros(on.shape)
         far = max(14., 5 * float(np.median(tint[~on])))
         out = (tint > far) | (tint > far / 2) & (slip > max(3., 5 * float(np.median(slip[~on]))))
         out = cv2.morphologyEx((out & ~on).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
@@ -422,5 +431,5 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
     out = learner.scene.arrays(cam)
     out["fixed"]["label"] = np.where(np.arange(len(out["fixed"]["xyz"])) >= len(out["fixed"]["xyz"]) - many, areas_fill.INVENTED, 0)
     del learner
-    L.tidy()
+    areas_host.tidy()
     return dict(out, info=info, frames=frames, cam=cam, mask=mask)

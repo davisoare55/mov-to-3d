@@ -2,7 +2,7 @@
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Windows é uma prévia sem assinatura, com saída JSON. As exportações para Blender e After Effects estão no Mac.
+Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Windows é uma prévia sem assinatura, com saída JSON. As exportações para Blender, After Effects e Fusion do Resolve estão no Mac.
 
 ## Demos
 
@@ -24,11 +24,15 @@ Abra cada prévia em MP4. A trajetória da bola inclui posições estimadas. [Mi
 
 A demonstração usa um [vídeo sintético de 90 quadros](examples/demo.mp4). Veja [os limites de precisão](#limites) antes de usar as distâncias em uma composição.
 
-## After Effects
+## Exportação para editores
+
+Escolha **Exportar para Fusion do Resolve…** no Mac para gerar um arquivo `.setting` com trajetórias 2D editáveis e curva de visibilidade. Alinhe o início do trecho rastreado ao quadro 0. Quadros sem observação têm visibilidade zero. O Blender recebe a cena 3D completa.
+
+### After Effects
 
 Rastreie a câmera e escolha **Exportar tracking para After Effects…**. No After Effects, abra **Arquivo → Scripts → Executar arquivo de script…** e selecione o JSX gerado. Mantenha o vídeo original disponível. O script inclui o caminho local do vídeo. Execute apenas scripts de confiança.
 
-A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para pontos e objetos com trajetórias da duração do trecho. Marcadores indicam mudanças de estado do rastreio. A escala é estimada. Para malhas e gaussianos, use o Blender.
+A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para pontos e objetos, inclusive com trajetórias parciais. Marcadores indicam mudanças de estado do rastreio. A escala é estimada. Para malhas e gaussianos, use o Blender.
 
 ## O que faz
 
@@ -41,7 +45,7 @@ A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para po
 
 ## Como começar
 
-É preciso um Mac com chip Apple, [uv](https://docs.astral.sh/uv/getting-started/installation/) e cerca de 10 GB livres. O Blender 4.4 ou mais novo é opcional.
+Para compilar o app do Mac, use um Mac com chip Apple, macOS 15 ou posterior, ferramentas de linha de comando da Apple, [uv](https://docs.astral.sh/uv/getting-started/installation/) e cerca de 10 GB livres. O Blender 4.4 ou mais novo é opcional.
 
 ```bash
 git clone https://github.com/davisoare55/mov-to-3d.git
