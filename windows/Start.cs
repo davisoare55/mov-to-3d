@@ -37,6 +37,10 @@ public class Start:Form {
  Timer clock=new Timer{Interval=1000};
  public string folder;public int step=-1;public bool failed;
  Process setup;DateTime began;long free;bool busy;
+ // Why an NVIDIA card stays unused, as told by engine-setup.ps1: old driver, old card, or it failed the check.
+ string note="";
+ string Why{get{return note=="driver"?"o driver da NVIDIA é antigo":note=="card"?"esta placa NVIDIA é antiga demais":"a placa NVIDIA não passou na conferência";}}
+ static string Driver(){try{return "driver "+FileVersionInfo.GetVersionInfo(Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe")).FileVersion;}catch(FileNotFoundException){return "driver";}}
  int Need{get{return nvidia?16:9;}}
  static long Room(string path){try{return new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace>>30;}catch{return 0;}}
  // The folder chosen before; else the user's own folder, or the roomiest fixed disk when Windows' disk is short.
@@ -71,7 +75,8 @@ public class Start:Form {
  Shown+=async(s,e)=>{if(Ready())await Go(false);};
  Welcome();
  }
- bool Ready(){try{return File.Exists(Path.Combine(Home(),"ready.ok"));}catch(IOException){return false;}}
+ // Installed without the card because of its driver: a new driver asks for the installation again, now with the card.
+ bool Ready(){try{string s=File.ReadAllText(Path.Combine(Home(),"ready.ok"));return !s.StartsWith("driver")||s==Driver();}catch(IOException){return false;}}
  public void Welcome(){
  step=-1;failed=false;bool ready=Ready();
  title.Text=ready?"Abrindo o estúdio…":"Vamos preparar o seu estúdio";title.ForeColor=Ink;
@@ -100,7 +105,7 @@ public class Start:Form {
  bool done=i<step,now=i==step;
  using(var b=new SolidBrush(done?Mint:Back))using(var pen=new Pen(done||now?(failed&&now?Bad:Mint):Line,2)){g.FillEllipse(b,49,y,20,20);g.DrawEllipse(pen,49,y,20,20);}
  if(done)using(var pen=new Pen(Color.FromArgb(17,17,17),2.2f))g.DrawLines(pen,new[]{new PointF(54,y+10.5f),new PointF(57.5f,y+14),new PointF(64,y+6.5f)});
- using(var f=new Font("Segoe UI",10.5f*96f/g.DpiY))using(var b=new SolidBrush(done||now?Ink:Dim))g.DrawString(Names[i]+(i==2&&!nvidia?" (não há placa NVIDIA)":""),f,b,80,y-1);
+ using(var f=new Font("Segoe UI",10.5f*96f/g.DpiY))using(var b=new SolidBrush(done||now?Ink:Dim))g.DrawString(Names[i]+(i!=2?"":!nvidia?" (não há placa NVIDIA)":note!=""?" ("+Why+")":""),f,b,80,y-1);
  }
  using(var b=new SolidBrush(Line))g.FillRectangle(b,48,384,624,4);
  using(var b=new SolidBrush(failed?Bad:Mint))g.FillRectangle(b,48,384,624*Math.Min(1f,step/4f+(failed||step>3?0:.02f+.2f*(float)(1-Math.Exp(-(DateTime.Now-began).TotalMinutes/4)))),4);
@@ -123,12 +128,12 @@ public class Start:Form {
  File.Copy(Path.Combine(root,"uv.exe"),Path.Combine(home,"uv.exe"),true);
  var info=new ProcessStartInfo("powershell.exe","-NoProfile -NonInteractive -ExecutionPolicy Bypass -File windows\\engine-setup.ps1"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=home,RedirectStandardOutput=true,RedirectStandardError=true};
  if(folder!=Own){info.EnvironmentVariables["UV_CACHE_DIR"]=Path.Combine(folder,"uv-cache");info.EnvironmentVariables["UV_PYTHON_INSTALL_DIR"]=Path.Combine(folder,"uv-python");}
- string tail="";
+ string tail="";note="";
  using(var write=new StreamWriter(Path.Combine(home,"install.log"),true))using(var p=Process.Start(info)){
  setup=p;
  Action<string> line=t=>{
  if(t==null)return;
- lock(write){write.WriteLine(t);write.Flush();if(t.StartsWith("ERROR "))tail=t.Substring(6);}
+ lock(write){write.WriteLine(t);write.Flush();if(t.StartsWith("ERROR "))tail=t.Substring(6);if(t.StartsWith("NOTE "))note=t.Substring(5);}
  var a=t.Split(' ');int i=a.Length==4&&a[0]=="STEP"?Array.IndexOf(Keys,a[3]):-1;
  if(i>=0)try{BeginInvoke((Action)(()=>{step=i;Invalidate();}));}catch(InvalidOperationException){}
  };
@@ -137,14 +142,14 @@ public class Start:Form {
  setup=null;
  if(p.ExitCode!=0)throw new Exception("Confira a internet e o espaço em disco e tente de novo.\n"+(tail.Length>140?tail.Substring(0,140):tail));
  }
- File.WriteAllText(Path.Combine(home,"ready.ok"),"ok");
+ File.WriteAllText(Path.Combine(home,"ready.ok"),note=="driver"?Driver():"ok");
  }
  public async Task Go(bool may){
  if(busy)return;busy=true;
  try{
  if(!File.Exists(Path.Combine(root,"engine.zip")))throw new Exception("Falta um arquivo do programa. Execute o instalador do MOV.3D de novo.");
  string home=Home();
- if(!File.Exists(Path.Combine(home,"ready.ok"))){
+ if(!Ready()){
  if(!may)return;
  if(!File.Exists(Path.Combine(Environment.SystemDirectory,"msvcp140.dll"))){
  Process.Start(new ProcessStartInfo("https://aka.ms/vs/17/release/vc_redist.x64.exe"){UseShellExecute=true});
@@ -157,6 +162,7 @@ public class Start:Form {
  go.Visible=place.Visible=move.Visible=light.Visible=false;Clock();clock.Start();
  await Task.Run(()=>Install(home));
  clock.Stop();step=4;
+ if(note!="")MessageBox.Show(this,"O estúdio está pronto, mas vai usar o processador, que é mais lento: "+Why+"."+(note=="driver"?"\n\nPara usar a placa, atualize o driver no site da NVIDIA (versão 580 ou mais nova) e abra o MOV.3D de novo.":""),"MOV.3D",MessageBoxButtons.OK,MessageBoxIcon.Information);
  }
  title.Text="Abrindo o estúdio…";about.Text="A tela abre em alguns segundos.";time.Text="";go.Visible=place.Visible=move.Visible=false;Invalidate();
  var info=new ProcessStartInfo(Path.Combine(home,".venv","Scripts","python.exe"),"-m mov_to_3d studio"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=home};

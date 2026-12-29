@@ -77,3 +77,27 @@ jobs:
       - run: node --test decoder.test.cjs long.test.cjs tracking.test.cjs after.test.cjs
         env:
           MOV3D_REQUIRE_CV: "1"
+  windows-install:
+    name: Windows clean install
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install the engine beside an NVIDIA driver that is too old
+        shell: cmd
+        run: |
+          mkdir "%RUNNER_TEMP%\old"
+          > "%RUNNER_TEMP%\old\nvidia-smi.cmd" echo @echo 566.36, 8.6
+          set "PATH=%RUNNER_TEMP%\old;%PATH%"
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File windows\engine-setup.ps1 > install.log 2>&1
+          set "code=%ERRORLEVEL%"
+          type install.log
+          if not "%code%"=="0" exit /b 1
+          findstr /x /c:"NOTE driver" install.log || exit /b 1
+          findstr /b /c:"STEP 3" install.log && exit /b 1
+          .venv\Scripts\python.exe -m mov_to_3d --help
