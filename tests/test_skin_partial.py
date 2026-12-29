@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"/"mov_to_3d_engine"))
-from areas_skin import contact, attach, scale
+from areas_skin import contact, attach, place, scale
 
 
 def test_cylinder_preserves_image_and_outside_points():
@@ -12,6 +12,57 @@ def test_cylinder_preserves_image_and_outside_points():
     np.testing.assert_allclose(xyz[:,:2]/xyz[:,2:],before[:,:2]/before[:,2:])
     np.testing.assert_array_equal(xyz[1:3],before[1:3])
     np.testing.assert_allclose(np.linalg.norm(xyz[[0,3]][:,[0,2]]-[0,1],axis=1),.1)
+
+
+def finger(depth, x=0., radius=.008):
+    """A closed tube along x that crosses the object, as a finger does."""
+    along, turn = np.linspace(-.12,.12,61), np.linspace(0,2*np.pi,12,endpoint=False)
+    points = np.array([[x+a,radius*np.cos(t),depth+radius*np.sin(t)] for a in along for t in turn])
+    faces = [f for i in range(60) for j in range(12) for a,b in [(i*12+j,i*12+(j+1)%12)]
+             for f in ([a,b,a+12],[b,b+12,a+12])]
+    return points,faces
+
+
+CAN = np.eye(3),np.array([0.,0.,.3]),.034,.06
+
+
+def inside(points):
+    return (np.linalg.norm(points[:,[0,2]]-[0,.3],axis=1)<.034-1e-6)&(abs(points[:,1])<.06)
+
+
+def test_finger_goes_to_the_side_the_image_shows():
+    for seen,side in [(1.,-1),(0.,1)]:
+        xyz,faces = finger(.3)
+        before = xyz.copy()
+        assert contact(xyz,*CAN,faces,np.full(len(xyz),seen),.0005)
+        np.testing.assert_allclose(xyz[:,:2]/xyz[:,2:],before[:,:2]/before[:,2:],atol=1e-9)
+        middle = abs(before[:,0])<.02
+        assert not inside(xyz).any() and not inside(xyz[np.array(faces)].mean(1)).any()
+        assert (np.sign(xyz[middle,2]-.3)==side).all()
+
+
+def test_contact_bends_the_finger_without_tearing_it():
+    xyz,faces = finger(.32)
+    contact(xyz,*CAN,faces,np.zeros(len(xyz)),.0005)
+    tri = np.array(faces)
+    assert np.linalg.norm(xyz[tri[:,0]]-xyz[tri[:,1]],axis=1).max()<.02
+
+
+def test_thumb_in_front_and_finger_behind_hold_the_object():
+    thumb,faces = finger(.28)
+    other,_ = finger(.32)
+    n = len(thumb)
+    xyz = np.vstack([thumb,other])
+    contact(xyz,*CAN,faces+[[v+n for v in f] for f in faces],np.r_[np.ones(n),np.zeros(n)],.0005)
+    middle = abs(thumb[:,0])<.02
+    assert (xyz[:n][middle,2]<.3).all() and (xyz[n:][middle,2]>.3).all() and not inside(xyz).any()
+
+
+def test_whole_hand_moves_before_it_bends():
+    xyz,_ = finger(.3)
+    assert place(xyz,[CAN],np.zeros(len(xyz)))>1.05 and place(xyz,[CAN],np.ones(len(xyz)))<.95
+    away,_ = finger(.3,x=1.)
+    assert place(away,[CAN],np.zeros(len(away)))==1 and place(xyz,[],np.zeros(len(xyz)))==1
 
 
 def test_no_weights_or_invalid_header(tmp_path):

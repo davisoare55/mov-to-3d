@@ -58,7 +58,7 @@ class View:
             if kind in ("rosto", "superficie") and a.get("vertices"):
                 self.add(name, kind, len(a["vertices"]), self.rigid(a["vertices"], a["R"], a["t"], start, True), a, faces=a["faces"])
             elif kind in ("mao", "corpo") and a.get("pontos3d"):
-                self.add(name, kind, len(a["pontos3d"][0]), self.moving(a["pontos3d"], start), a, lines=HAND if kind == "mao" else a["ossos"])
+                self.add(name, kind, len(a["pontos3d"][0]), self.moving(a["pontos3d"], start, a.get("escala_previa"), a.get("escala_juntas")), a, lines=HAND if kind == "mao" else a["ossos"])
             elif kind == "ponto":
                 self.add(name, kind, 1, self.moving([[p] for p in a["pontos3d"]], start), a)
             elif kind == "objeto" and a.get("malha_parcial") and any(a["malha_parcial"]):
@@ -116,8 +116,18 @@ class View:
         """Results keep depth divided by the zoom, so the image matches; space needs it back."""
         return np.asarray(points, float) * [1, 1, self.zoom[f]]
 
-    def moving(self, rows, start):
-        return lambda f: self.optical(rows[f - start], f) if 0 <= f - start < len(rows) and rows[f - start] is not None else None
+    def moving(self, rows, start, earlier=None, joints=None):
+        """`earlier` puts a hand skeleton at the depth of its own mesh, as the Mac app does."""
+        def at(f):
+            i = f - start
+            if not 0 <= i < len(rows) or rows[i] is None:
+                return None
+            k = earlier[i] if earlier and i < len(earlier) and .25 < (earlier[i] or 0) < 4 else 1
+            fit = joints[i] if joints and i < len(joints) else None
+            if fit and len(fit) == len(rows[i]):
+                k = k * np.asarray(fit, float)[:, None]
+            return self.optical(np.asarray(rows[i], float) * k, f)
+        return at
 
     def rigid(self, points, R, t, start, optical, size=None):
         points = np.asarray(points, float)

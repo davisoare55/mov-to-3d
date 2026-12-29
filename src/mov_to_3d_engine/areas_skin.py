@@ -121,26 +121,114 @@ def fit_part(joints, parts, name, uv, depth, focal, center, wrist, previous):
     return np.column_stack(((pixels-center)*z[:,None]/focal,z)),axis
 
 
-def contact(points, rotation, center, radius, half):
-    """Resolve penetrations along camera rays, retaining projection and cap limits."""
-    local = (points-center)@rotation
-    radial = np.linalg.norm(local[:,[0,2]],axis=1)
-    inside = (radial<radius)&(abs(local[:,1])<half)
+def _crossing(points, rotation, center, radius, half):
+    """Where each camera ray enters and leaves a capped cylinder, as a factor of the point's depth."""
+    ray, eye = points@rotation, center@rotation
+    a = np.sum(ray[:,[0,2]]**2,1)
+    b = ray[:,[0,2]]@eye[[0,2]]
+    disc = b*b-a*(eye[[0,2]]@eye[[0,2]]-radius**2)
+    with np.errstate(divide="ignore",invalid="ignore"):
+        root = np.sqrt(disc)
+        caps = np.sort(np.stack([(eye[1]-half)/ray[:,1],(eye[1]+half)/ray[:,1]]),axis=0)
+        near,far = np.maximum((b-root)/a,caps[0]),np.minimum((b+root)/a,caps[1])
+    return near,far,(disc>0)&(near<far)&(near>0)
+
+
+def place(points, objects, seen, previous=None):
+    """One depth factor for the whole hand, so most of its skin is already on the right side.
+
+    Shape and image stay the same. The hand's own depth is a guess from its silhouette,
+    and the object it holds is measured better.
+    """
+    grid = np.linspace(.75,1.35,121)
+    cost = np.zeros(len(grid))
+    found = 0
+    for rotation,center,radius,half in objects:
+        near,far,hit = _crossing(points,rotation,center,radius,half)
+        if not hit.any():
+            continue
+        found += hit.sum()
+        w = np.clip(seen[hit],0,1)
+        cost += 5*(np.maximum(grid[:,None]-near[hit],0)**2@w+np.maximum(far[hit]-grid[:,None],0)**2@(1-w))
+    if not found:
+        return 1.
+    cost = cost/found+.05*abs(grid-1)
+    if previous is not None:
+        cost += .4*abs(grid-previous)
+    return float(grid[cost.argmin()])
+
+
+def _spread(points, edges, near, far, hit, front, behind):
+    """Depth moves that respect each side, and how much they tear the skin."""
+    move = np.zeros(len(points))
+    move[front] = np.minimum(near[front]-1,0)
+    move[behind] = np.maximum(far[behind]-1,0)
+    if not len(edges):
+        return move,0.
+    i,j = np.concatenate([edges,edges[:,::-1]]).T
+    # Depth may change by at most 60% of the distance walked along the skin.
+    fade = .6*np.linalg.norm(points[i]-points[j],axis=1)/np.linalg.norm(points[i],axis=1)
+    low,high = np.minimum(move,0),np.maximum(move,0)
+    for _ in range(200):
+        before = low.copy(),high.copy()
+        np.minimum.at(low,i,np.minimum(low[j]+fade,0))
+        np.maximum.at(high,i,np.maximum(high[j]-fade,0))
+        if np.array_equal(before[0],low) and np.array_equal(before[1],high):
+            break
+    move = low+high
+    # A neighbour carried along must not enter the object from the other side.
+    near_side,far_side = hit&(near>=1-1e-9),hit&(far<=1+1e-9)
+    front |= near_side&~behind
+    behind |= far_side&~front
+    move[front] = np.minimum(move[front],near[front]-1)
+    move[behind] = np.maximum(move[behind],far[behind]-1)
+    return move,float(np.maximum(abs(move[i]-move[j])-3*fade,0).sum()/len(points)*10)
+
+
+def contact(points, rotation, center, radius, half, faces=None, seen=None, margin=0.):
+    """Take a hand out of a cylinder along camera rays, so the image does not change.
+
+    Skin that covers the object stays on one side of it: in front when the image shows it,
+    behind when the object hides it. The move fades along the skin, which keeps fingers thick.
+    """
+    near,far,hit = _crossing(points,rotation,center,radius+margin,half+margin)
+    inside = hit&(near<1-1e-9)&(far>1+1e-9)
     if not inside.any():
         return 0
-    rays = points[inside]@rotation
-    p = local[inside]
-    a = np.sum(rays[:,[0,2]]**2,1)
-    b = np.sum(rays[:,[0,2]]*p[:,[0,2]],1)
-    disc = np.sqrt(np.maximum(0,b*b+a*(radius**2-radial[inside]**2)))
-    with np.errstate(divide="ignore",invalid="ignore"):
-        roots = np.stack([(-b-disc)/a,(-b+disc)/a,(-half-p[:,1])/rays[:,1],(half-p[:,1])/rays[:,1]],1)
-    roots[~np.isfinite(roots)] = np.inf
-    # One side per connected neighbourhood, avoid splitting the skin across the can.
-    shift = np.max(np.where(roots<=0,roots,-np.inf),axis=1)
-    ok = (shift>-.25)&np.isfinite(shift)
-    points[np.flatnonzero(inside)[ok]] *= 1+shift[ok,None]
-    return int(ok.sum())
+    n = len(points)
+    edges = np.empty((0,2),int)
+    if faces is not None and len(faces):
+        tri = np.asarray(faces)
+        edges = np.unique(np.sort(np.concatenate([tri[:,[0,1]],tri[:,[1,2]],tri[:,[2,0]]]),axis=1),axis=0)
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    over = edges[hit[edges].all(1)]
+    def sides(links):
+        _,label = connected_components(coo_matrix((np.ones(len(links)),links.T),shape=(n,n)),directed=False)
+        front = np.zeros(n,bool)
+        for k in np.unique(label[inside]):
+            own = np.flatnonzero((label==k)&hit)
+            shown = .5 if seen is None else np.mean(seen[own])
+            if shown>.6 or (shown>=.2 and np.maximum(1-near[own],0).sum()<=np.maximum(far[own]-1,0).sum()):
+                front[own] = True
+        moved = np.isin(label,label[inside])&hit
+        return front,moved&~front
+    choices = [sides(over)]
+    if seen is not None and len(over):
+        # The image can show the thumb over the object while the other fingers go behind it.
+        choices.append(sides(over[(seen[over[:,0]]>.5)==(seen[over[:,1]]>.5)]))
+        choices += [(hit.copy(),np.zeros(n,bool)),(np.zeros(n,bool),hit.copy())]
+    best = None
+    for front,behind in choices:
+        move,tear = _spread(points,edges,near,far,hit,front.copy(),behind.copy())
+        cost = tear+abs(move).mean()
+        if seen is not None:
+            cost += .3*np.mean(abs(np.clip(seen[hit],0,1)-(near[hit]>=1+move[hit]-1e-6)))
+        if best is None or cost<best[0]:
+            best = cost,move
+    move = best[1]
+    points *= (1+move)[:,None]
+    return int(inside.sum())
 
 
 def scale(area, i, shot):
@@ -240,6 +328,7 @@ def attach(data, path):
     except (OSError,ValueError,KeyError,struct.error,IndexError):
         data.setdefault("avisos",[]).append("Modelo MHR incompatível para partes visíveis.")
         return
+    from scipy.spatial import cKDTree
     areas = list(data["areas"].values())
     center = np.asarray(data["tamanho"])*.5
     focal = data["focal_px"]
@@ -256,9 +345,10 @@ def attach(data, path):
             continue
         rows = []
         previous = None
+        sides = None
         for i,sample in enumerate(area["malha_parcial"]):
             if not sample or (i<len(shots) and shots[i]!=shots[i-1]):
-                previous = None
+                previous = sides = None
             if not sample or sample.get("mhr"):
                 continue
             shot = shots[i] if i<len(shots) else 0
@@ -270,6 +360,7 @@ def attach(data, path):
             if min(span)<2:
                 continue
             candidates = []
+            last,sides = sides,None
             for track in tracks if name=="hand" else []:
                 j = i-(track.get("inicio") or 0)
                 if not 0<=j<len(track.get("pontos3d",[])) or track["estado"][j] in ("ausente","perdida","incerta"):
@@ -279,13 +370,15 @@ def attach(data, path):
                     continue
                 xy = p[:,:2]/p[:,2:]*focal+center
                 if ((xy>=low-.22*span)&(xy<=high+.22*span)).all(1).sum()>=10 and np.linalg.norm(xy[9]-xy[0])>.15*max(span):
-                    candidates.append((p,xy))
+                    candidates.append((p,xy,track,j))
             count = 0
             if len(candidates)==1:
-                p,xy = candidates[0]
+                p,xy,track,j = candidates[0]
                 p = p*(np.median(surface[:,2])/np.median(p[:,2]))
                 out = pose_hand(joints,parts[name],p)
+                free = out.copy()
                 wrists.setdefault(i,[]).append((xy[0],out, factor))
+                own,objects = j,[]
                 for obj in cylinders:
                     g = obj["geometria"]
                     t,R = g.get("t",obj.get("t")),g.get("R",obj.get("R"))
@@ -298,7 +391,27 @@ def attach(data, path):
                     dims = np.ptp(np.asarray(g["vertices"]),axis=0)*ratio*.5
                     rot,offset = np.asarray(R[j],float),np.asarray(t[j],float)*ratio
                     if rot.shape==(3,3) and offset.shape==(3,) and np.isfinite(rot).all() and np.isfinite(offset).all():
-                        count += contact(out,rot,offset,min(dims[0],dims[2]),dims[1])
+                        objects.append((rot,offset,min(dims[0],dims[2]),dims[1]))
+                depth = 1.
+                if objects:
+                    away = cKDTree(uv).query(out[:,:2]/out[:,2:]*focal+center)[0]
+                    shown = (away<max(2.,.05*max(span))).astype(float)
+                    depth = place(out,objects,shown,last[1] if last else None)
+                    out *= depth
+                    if last:
+                        # Near a tie, keep each finger on the side it had in the previous frame.
+                        shown += .3*last[0]
+                    for obj in objects:
+                        count += contact(out,*obj,parts[name][1],shown,.0005)
+                move = out[:,2]/free[:,2]
+                sides = np.where(abs(move/depth-1)>1e-6,np.sign(depth-move),0.),depth
+                if objects:
+                    skin = cKDTree(free).query(p,k=12)[1]
+                    # The preview skeleton follows its skin. The measured joints stay untouched.
+                    bones = p*move[skin].mean(1)[:,None]
+                    for obj in objects:
+                        contact(bones,*obj,None,.5+.5*sides[0][skin].mean(1),.004)
+                    track.setdefault("escala_juntas",[None]*len(track["pontos3d"]))[own] = (bones[:,2]/p[:,2]).round(5).tolist()
                 mode = "articulada"
             else:
                 near = [q for q in wrists.get(i,[]) if np.linalg.norm(np.clip(q[0],low,high)-q[0])<.25*max(span)]

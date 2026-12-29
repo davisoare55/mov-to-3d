@@ -73,6 +73,18 @@ def test_the_window_server_stays_while_something_works(tmp_path, monkeypatch):
     assert stopped
 
 
+def test_hand_skeleton_follows_the_hand_mesh():
+    view = View.__new__(View)
+    view.zoom = np.ones(9)
+    joints = [[[1., 2., 4.], [2., 2., 4.]]] * 5
+    at = view.moving(joints, 2, [.5, 0, None, 9, .5], [None, None, None, None, [1., 2.]])
+    np.testing.assert_allclose(at(2), np.array(joints[0]) * .5)
+    for frame in (3, 4, 5):  # A missing or absurd scale leaves the measured joints alone.
+        np.testing.assert_allclose(at(frame), joints[0])
+    np.testing.assert_allclose(at(6), np.array(joints[0]) * [[.5], [1.]])
+    assert at(1) is None and at(7) is None
+
+
 def test_loose_limb_inside_the_body_is_not_drawn_twice():
     body = [[0, 0]] * 33
     body[11], body[13], body[15], body[27] = [100, 100], [100, 200], [100, 300], [50, 50]
