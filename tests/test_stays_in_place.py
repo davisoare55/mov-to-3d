@@ -1,4 +1,5 @@
 """What was seen, lost and found again must neither blink nor be invented."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -155,7 +156,9 @@ assert type(a) is not DA3Attention
 assert np.abs(np.array(a(x)) - whole).max() < 1e-5
 assert np.array_equal(np.array(m.head(y).data["depth"]), full)
 """
-    done = subprocess.run([PYTHON, "-c", code, ROOT / "src/mov_to_3d_engine"], capture_output=True, text=True, timeout=120)
+    # placas NVIDIA novas arredondam mais por conta própria (TF32); aqui só interessa a divisão em pedaços
+    env = dict(os.environ, MLX_ENABLE_TF32="0")
+    done = subprocess.run([PYTHON, "-c", code, ROOT / "src/mov_to_3d_engine"], capture_output=True, text=True, timeout=120, env=env)
     assert done.returncode == 0, done.stderr
 
 

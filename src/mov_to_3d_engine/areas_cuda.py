@@ -113,15 +113,17 @@ def library():
     p, size = ctypes.c_void_p(), ctypes.c_size_t()
     check(rtc.nvrtcCreateProgram(ctypes.byref(p), SOURCE.encode(), b"areas.cu", 0, None, None), "nvrtcCreateProgram")
     try:
-        options = (ctypes.c_char_p * 1)(f"-DTILE={TILE}".encode())
+        # direto para o chip desta placa: o formato intermediário (PTX) só abre em driver tão novo quanto o PyTorch
+        chip = "--gpu-architecture=sm_%d%d" % torch.cuda.get_device_capability()
+        options = (ctypes.c_char_p * 2)(f"-DTILE={TILE}".encode(), chip.encode())
         if rtc.nvrtcCompileProgram(p, len(options), options):
             rtc.nvrtcGetProgramLogSize(p, ctypes.byref(size))
             text = ctypes.create_string_buffer(size.value)
             rtc.nvrtcGetProgramLog(p, text)
             raise RuntimeError(text.value.decode(errors="replace"))
-        check(rtc.nvrtcGetPTXSize(p, ctypes.byref(size)), "nvrtcGetPTXSize")
+        check(rtc.nvrtcGetCUBINSize(p, ctypes.byref(size)), "nvrtcGetCUBINSize")
         code = ctypes.create_string_buffer(size.value)
-        check(rtc.nvrtcGetPTX(p, code), "nvrtcGetPTX")
+        check(rtc.nvrtcGetCUBIN(p, code), "nvrtcGetCUBIN")
     finally:
         rtc.nvrtcDestroyProgram(ctypes.byref(p))
     module, found = ctypes.c_void_p(), {}
