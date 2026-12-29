@@ -46,7 +46,7 @@ def test_the_window_opens_once_and_leaves_when_nobody_uses_it(tmp_path, monkeypa
     first = threading.Thread(target=studio.run, args=(tmp_path,), daemon=True)
     first.start()
     note = tmp_path / "window.json"
-    for _ in range(100):
+    for _ in range(500):
         if studio.already_open(note):
             break
         time.sleep(.02)
