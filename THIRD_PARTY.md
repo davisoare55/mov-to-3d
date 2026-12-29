@@ -15,6 +15,43 @@ The code of this project is GPL-3.0-or-later. **Models are not part of this repo
 
 The **SAM License** is not an open source licence. It allows commercial use, but forbids some uses, including military ones. Read it before you use names or the body mesh.
 
+## Windows app: files built into the installer
+
+Not part of this repository. Put them beside `build.cmd` before building; the Setup copies them into the app folder. ONNX Runtime 1.31.1 is used through its native binding, without npm packages.
+
+| File | What it is | SHA-256 |
+| --- | --- | --- |
+| `sam-image.onnx` | SAM 2.1 Hiera Tiny video, image encoder (`vision_encoder.onnx` renamed), Apache-2.0 | `aa7a8542942f042e235a993a1ab0ccf5f049918500577802a7f10ec1b39bb873` |
+| `sam-mask.onnx` | SAM 2.1 Hiera Tiny video, mask decoder (`mask_decoder.onnx` renamed), Apache-2.0 | `0461896de3db00936fe1643506f129d71cb6d5d2ae15754811756b7ea1b070c6` |
+| `sam-attention.onnx` | SAM 2.1 Hiera Tiny video, memory attention (`memory_attention.onnx` renamed), Apache-2.0 | `791e648ce8f5ef91ad00ba06e83066ff261ae5a645f0b042b4f46a89fd054baf` |
+| `sam-memory.onnx` | SAM 2.1 Hiera Tiny video, memory encoder (`memory_encoder.onnx` renamed), Apache-2.0 | `580d246c109de88838f600ba7c1c0d03d1fe267f7641b06f8c88c5f0dc5834cd` |
+| `sam-pointer.onnx` | SAM 2.1 Hiera Tiny video, positions of the object pointers (`pointer_tpos.onnx` renamed), Apache-2.0 | `7e71df1d75dba09bc18dd4ae745c2a2cceebdd14d84eadea2fe65d0205f101fc` |
+| `sam-constants.json` | SAM 2.1 Hiera Tiny video, constants of the model (`constants.json` renamed), Apache-2.0 | `172edc70e892aab0aef6caedf97b8e4091fbf6c5d26dac5fd9ea69d093d927d3` |
+| `palm.onnx` | MediaPipe palm detection (`palm_detection_mediapipe_2023feb.onnx` renamed), Apache-2.0 | `78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c` |
+| `hand.onnx` | MediaPipe hand landmarks (`handpose_estimation_mediapipe_2023feb.onnx` renamed), Apache-2.0 | `db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c` |
+| `face-find.onnx` | MediaPipe face detector (`face_detector.onnx` renamed), Apache-2.0 | `c0a93c2f5bbe0fafeb24c0ae3443f9f941f0e3e9019e0ac69453a2e638cb3242` |
+| `face.onnx` | MediaPipe face landmarks (`face_landmarks_detector.onnx` renamed), Apache-2.0 | `3cdfb2d9d9b3cfea1420e399e4a580b020083f91440ca68d3682bd0f2626a2e3` |
+| `person.onnx` | MediaPipe person detection (`person_detection_mediapipe_2023mar.onnx` renamed), Apache-2.0 | `47fd5599d6fa17608f03e0eb0ae230baa6e597d7e8a2c8199fe00abea55a701f` |
+| `body.onnx` | MediaPipe pose landmarks (`pose_estimation_mediapipe_2023mar.onnx` renamed), Apache-2.0 | `9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f` |
+| `dfine.onnx` | D-FINE M COCO (`model.onnx` renamed), Apache-2.0 | `70aaa837978a06ba44ad17398c7079ae5a1a7b1a9032b5d7053981e1ada02d6b` |
+| `onnxruntime_binding.node` | ONNX Runtime 1.31.1 Node binding, win32 x64, MIT | `8d9f996ff7dcc60c4899aa87aa7abe07d806f9c314882f44a001d0fd8a23d16f` |
+| `onnxruntime.dll` | ONNX Runtime 1.31.1, MIT | `beb6e1edba0e74c132453fe4df113da2ea2b99ef8ea7dfc25696a872efd11c45` |
+
+Sources:
+
+- D-FINE M COCO: https://huggingface.co/onnx-community/dfine_m_coco-ONNX at revision `489756db2825cb068a588fe930af239a656d1fe1`
+- SAM 2.1 Hiera Tiny, video model with memory: https://huggingface.co/square-zero-labs/sam2.1-tiny-video-onnx at revision `3b2984dd865f6e9d2cc6aed0be6a5a5c2eb352ce`
+- MediaPipe palm detection: https://huggingface.co/opencv/palm_detection_mediapipe at revision `233e619dcea1759bf6de707b9b904fe30881ea55`
+- MediaPipe hand landmarks: https://huggingface.co/opencv/handpose_estimation_mediapipe at revision `4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7`
+- MediaPipe person detection: https://huggingface.co/opencv/person_detection_mediapipe at revision `531b6da87204aa40aa5cc680b4d032dd09b5055e`
+- MediaPipe pose landmarks: https://huggingface.co/opencv/pose_estimation_mediapipe at revision `8cd55743af63a8578effaf144a68cb58f6450fe9`
+- MediaPipe face detector and face landmarks: https://huggingface.co/t9749/mediapipe-face-landmarker-onnx at revision `5c3cc92b90fee044d05504404ed52983b3fd8eab`
+- ONNX Runtime: npm package `onnxruntime-node` 1.31.1
+
+Not built into the installer: `depth.onnx`, Video Depth Anything Small (Apache-2.0, Copyright 2025 Bytedance Ltd. and/or its affiliates, https://github.com/DepthAnything/Video-Depth-Anything), 116,528,885 bytes, SHA-256 `eb5926ad36741e911c43cb010cc2f74604aa524744feeaf57979c178ede4bb99`. The app downloads it only when the user asks, from https://huggingface.co/looplj/video-depth-anything-small-onnx at revision `ff810849333df46d37ea18a885fc11689661fe96`, into `%LOCALAPPDATA%\MOV3D`, and checks size and hash. NOTICE of that conversion (Reveric): dynamic spatial ONNX export with unchanged FP32 checkpoint weights; export-only adaptations preserve positional interpolation, replace specialized video reshapes, and express temporal attention with standard MatMul/Softmax operators.
+
+Licence texts: `windows/AI-MODELS-LICENSE.txt` and `windows/ONNXRuntime-LICENSE.txt`.
+
 ## Code included in this repository
 
 | Source | Where | Licence |

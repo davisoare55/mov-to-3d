@@ -29,6 +29,8 @@ test('a long move keeps one consistent scale with no point visible throughout',{
  const d=long(cv,solve,N,tracks,f,cx,cy)
  assert.equal(d.frames.filter(Boolean).length,N)
  assert.ok(error(d.frames,camera,0,N)<.01)
+ // Noise of 0.15 px on each axis: the mean distance of the agreeing points is near 0.12 grid pixels.
+ assert.ok(d.error>.05&&d.error<.3,d.error)
  assert.equal(d.seen.length,d.cloud.length)
  d.cloud.forEach((X,j)=>{const i=d.seen[j][0];const {C,R}=d.frames[i];assert.ok([0,1,2].reduce((s,k)=>s+R[6+k]*(X[k]-C[k]),0)>0)})
 })
