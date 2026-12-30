@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -378,6 +379,11 @@ def window(url):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     studio = None
+
+    def server_bind(self):
+        """No lookup of the computer's name: it can take many seconds on some Macs."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def service_actions(self):
         """Called about twice a second. With the window closed and no work left, the engine leaves the memory."""
