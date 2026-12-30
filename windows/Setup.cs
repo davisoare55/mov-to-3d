@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
@@ -187,14 +188,39 @@ class Window:Form {
  readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=30};
  readonly float k;
  readonly Icon icon;
+ readonly Bitmap art;
+ // Pixels the content moves down to make room for the art.
+ readonly int top;
  public Window(Action work){
   Text="MOV.3D";BackColor=Color.FromArgb(0x11,0x14,0x16);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
   StartPosition=FormStartPosition.CenterScreen;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;
   using(var g=CreateGraphics())k=g.DpiX/96f;
   ClientSize=new Size((int)(420*k),(int)(150*k));
+  art=Art();
+  if(art!=null){top=art.Height;ClientSize=new Size(ClientSize.Width,ClientSize.Height+top);}
   using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("MOV3D.ico"))if(s!=null){Icon=new Icon(s);icon=new Icon(Icon,(int)(32*k),(int)(32*k));}
   worker=new Thread(()=>{try{work();}catch(Exception e){Error=e;}});
   timer.Tick+=(o,e)=>{Invalidate();if(!worker.IsAlive){timer.Stop();Close();}};
+ }
+ // The art already at its final size, or null: not embedded, unreadable or too tall for the screen.
+ Bitmap Art(){
+  try{
+   using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Setup.jpg")){
+    if(s==null)return null;
+    int w=ClientSize.Width,h=(int)Math.Round(w*944/1680.0);
+    if(SizeFromClientSize(new Size(w,ClientSize.Height+h)).Height>Screen.PrimaryScreen.WorkingArea.Height)return null;
+    var result=new Bitmap(w,h,PixelFormat.Format32bppPArgb);
+    using(var screen=CreateGraphics())result.SetResolution(screen.DpiX,screen.DpiY);
+    using(var source=Image.FromStream(s))
+    using(var g=Graphics.FromImage(result))
+    using(var edges=new ImageAttributes()){
+     g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+     edges.SetWrapMode(WrapMode.TileFlipXY);
+     g.DrawImage(source,new Rectangle(0,0,w,h),0,0,source.Width,source.Height,GraphicsUnit.Pixel,edges);
+    }
+    return result;
+   }
+  }catch(Exception){return null;}
  }
  protected override void OnHandleCreated(EventArgs e){
   base.OnHandleCreated(e);
@@ -211,7 +237,8 @@ class Window:Form {
  }
  protected override void OnPaint(PaintEventArgs e){
   var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
-  if(icon!=null)g.DrawIcon(icon,new Rectangle((int)(24*k),(int)(22*k),(int)(32*k),(int)(32*k)));
+  if(art!=null)g.DrawImageUnscaled(art,0,0);
+  if(icon!=null)g.DrawIcon(icon,new Rectangle((int)(24*k),(int)(22*k)+top,(int)(32*k),(int)(32*k)));
   long total=Interlocked.Read(ref Setup.Total),done=Interlocked.Read(ref Setup.Done);
   double part=total>0?Math.Min(1.0,(double)done/total):0;
   using(var name=new Font("Segoe UI Semibold",18*k,GraphicsUnit.Pixel))
@@ -219,13 +246,13 @@ class Window:Form {
   using(var text=new SolidBrush(Color.FromArgb(0xea,0xef,0xf1)))
   using(var muted=new SolidBrush(Color.FromArgb(0xa7,0xb3,0xb9)))
   using(var right=new StringFormat{Alignment=StringAlignment.Far}){
-   g.DrawString("MOV.3D",name,text,64*k,19*k);
-   g.DrawString("0.5.0 · Build 6",small,muted,65*k,41*k);
-   g.DrawString(Setup.Stop?Setup.L("Cancelando…","Cancelling…"):Setup.Status??"",small,text,21*k,80*k);
-   g.DrawString((int)(part*100)+"%",small,muted,new RectangleF(0,80*k,397*k,24*k),right);
+   g.DrawString("MOV.3D",name,text,64*k,19*k+top);
+   g.DrawString("0.5.0 · Build 6",small,muted,65*k,41*k+top);
+   g.DrawString(Setup.Stop?Setup.L("Cancelando…","Cancelling…"):Setup.Status??"",small,text,21*k,80*k+top);
+   g.DrawString((int)(part*100)+"%",small,muted,new RectangleF(0,80*k+top,397*k,24*k),right);
   }
-  Bar(g,24*k,110*k,372*k,8*k,Color.FromArgb(0x24,0x2a,0x2e));
-  if(part>0)Bar(g,24*k,110*k,Math.Max(8*k,(float)(372*k*part)),8*k,Color.FromArgb(0x4a,0xe8,0xc9));
+  Bar(g,24*k,110*k+top,372*k,8*k,Color.FromArgb(0x24,0x2a,0x2e));
+  if(part>0)Bar(g,24*k,110*k+top,Math.Max(8*k,(float)(372*k*part)),8*k,Color.FromArgb(0x4a,0xe8,0xc9));
  }
  static void Bar(Graphics g,float x,float y,float w,float h,Color color){
   using(var path=new GraphicsPath())using(var brush=new SolidBrush(color)){
