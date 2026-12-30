@@ -1537,8 +1537,11 @@ struct Stage:View {
         rotations.indices.contains(j),offsets.indices.contains(j),projected.count==16 {
       let r=rotations[j],t=offsets[j]
       // Camera beyond the lid. The opaque panel hides the keyboard behind it.
-      if r.count==3 && r.allSatisfy({$0.count==3}) && t.count==3 &&
-         (0..<3).reduce(0.0,{$0+r[$1][2]*t[$1]}) < 0 {
+      var side:Double=0
+      if r.count==3,t.count==3,r.allSatisfy({$0.count==3}) {
+       for k in 0..<3 {side+=r[k][2]*t[k]}
+      }
+      if side<0 {
        let corners=projected.prefix(4).compactMap{$0}
        if corners.count==4 {var lid=Path();lid.addLines(corners);lid.closeSubpath();planeContext.clip(to:lid,options:.inverse)}
       }
