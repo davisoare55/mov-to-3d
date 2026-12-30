@@ -1,6 +1,6 @@
 # MOV.3D
 
-**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-6/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
 Local camera, body and object tracking from a single video. Mac and Windows export to Blender and After Effects. The Windows app is not digitally signed yet.
 

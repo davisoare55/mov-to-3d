@@ -1,6 +1,6 @@
 # MOV.3D
 
-**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-6/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
 Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Mac e Windows exportam para Blender e After Effects. O app de Windows ainda não tem assinatura digital.
 
