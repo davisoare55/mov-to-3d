@@ -43,11 +43,13 @@ function scene(d,info,o){
   points:m.points.map(flip),
   objects:m.objects.map(j=>{
    const posed=j.keys.map(k=>k.i),shown=j.screen.map(k=>k.i),gone=missing(shown)
+   // Only the chosen stretch of the video counts in the notes; the object still vanishes outside it.
+   const asked=list=>j.range?list.filter(i=>i>=j.range[0]&&i<=j.range[1]):list
    return {name:j.name,
     space:posed.length?{pos:axes(posed,j.keys.map(k=>flip(k.P))),rot:j.keys[0].A?axes(posed,turns(j.keys.map(k=>k.A))):null,
-     scale:j.keys[0].k===null?null:keys(posed,j.keys.map(k=>k.k)),note:lost(missing(posed))}:null,
+     scale:j.keys[0].k===null?null:keys(posed,j.keys.map(k=>k.k)),note:lost(asked(missing(posed)))}:null,
     screen:{x:keys(shown,j.screen.map(k=>k.x)),y:keys(shown,j.screen.map(k=>1-k.y)),size:j.screen[0].k===null?null:keys(shown,j.screen.map(k=>k.k)),
-     presence:gone.length?presence(shown):null,note:lost(gone)}}
+     presence:gone.length?presence(shown):null,note:lost(asked(gone))}}
   })}
 }
 const number=v=>{if(!Number.isFinite(v))throw Error('Valor inválido para o Fusion.');return String(+v.toFixed(9))}

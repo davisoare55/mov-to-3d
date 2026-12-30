@@ -18,14 +18,19 @@ using Path=System.IO.Path;
 // A folder of depth.cjs: one 16 bit PNG per frame plus depth.json.
 class DepthMaps {
  public string Folder;
+ // One file per video frame; null outside the stretch the map was made with.
  public string[] Frames;
+ public int Count;
  // Null when the folder is not a complete map of this video.
  public static DepthMaps Load(string folder,Video video){
   try{
    var d=(Dictionary<string,object>)Json.Read(File.ReadAllText(Path.Combine(folder,"depth.json"),Encoding.UTF8));
-   if((int)Json.Number(d["frames"])!=video.Count||(int)Json.Number(d["width"])!=video.Width||(int)Json.Number(d["height"])!=video.Height)return null;
+   int count=(int)Json.Number(d["frames"]),first=Json.Get(d,"first")==null?0:(int)Json.Number(d["first"]);
+   if((Json.Get(d,"first")==null?count!=video.Count:first<0||count<1||first+count>video.Count)||(int)Json.Number(d["width"])!=video.Width||(int)Json.Number(d["height"])!=video.Height)return null;
    var files=Directory.GetFiles(folder,"*.png").OrderBy(f=>f.Length).ThenBy(f=>f,StringComparer.Ordinal).ToArray();
-   return files.Length==video.Count?new DepthMaps{Folder=folder,Frames=files}:null;
+   if(files.Length!=count)return null;
+   var frames=new string[video.Count];files.CopyTo(frames,first);
+   return new DepthMaps{Folder=folder,Frames=frames,Count=count};
   }catch{return null;}
  }
  // Next to the video: <video>-profundidade, then (2), (3)...
@@ -93,7 +98,7 @@ public partial class Studio {
  }
  // The map of a frame for the preview, decoded small; the last one is kept.
  BitmapSource DepthFrame(int i){
-  if(depth==null||i<0||i>=depth.Frames.Length)return null;
+  if(depth==null||i<0||i>=depth.Frames.Length||depth.Frames[i]==null)return null;
   if(depthShown==i)return depthPicture;
   try{
    var image=new BitmapImage();
@@ -134,7 +139,7 @@ public partial class Studio {
   var folder=Theme.Button(T.OpenFolder,T.OpenDepthFolder,Theme.Folder,30);var path=depth.Folder;
   folder.Click+=(s,e)=>Process.Start("explorer.exe",Child.Quote(path));
   DockPanel.SetDock(folder,Dock.Right);row.Children.Add(folder);
-  var name=Theme.Label(string.Format(T.DepthReady,depth.Frames.Length),12,Theme.Accent);name.ToolTip=path;name.Margin=new Thickness(0,0,8,0);row.Children.Add(name);
+  var name=Theme.Label(string.Format(T.DepthReady,depth.Count),12,Theme.Accent);name.ToolTip=path;name.Margin=new Thickness(0,0,8,0);row.Children.Add(name);
   section.Children.Add(row);
   section.Children.Add(Gap(Theme.Label(T.DepthOnlyAfter,12,Theme.Muted),8));
  }
@@ -188,9 +193,9 @@ public partial class Studio {
    target=DepthMaps.Free(dialog.FileName);
   }
   Child child;
-  try{child=Child.Start("node.exe","depth.cjs "+Child.Quote(videoPath)+" "+Child.Quote(target)+" "+depthQuality,"LOCALAPPDATA",Path.GetDirectoryName(DepthModel.Folder));}
+  try{child=Child.Start("node.exe","depth.cjs "+Child.Quote(videoPath)+" "+Child.Quote(target)+" "+depthQuality,new[]{"LOCALAPPDATA",Path.GetDirectoryName(DepthModel.Folder)}.Concat(RangeEnv()).ToArray());}
   catch(Exception e){depthNote=e.Message;DrawPanel();return;}
-  int ticket=generation,id=child.Process.Id;string warning=null;
+  int ticket=generation,id=child.Process.Id;string warning=null;relative=true;
   StartJob(T.DepthTitle,T.DepthLoading,T.FollowingDepth,T.CancelDepth,T.ConfirmCloseDepth,child.Kill,()=>{
    try{child.Process.WaitForExit(5000);}catch{}
    RemovePartial(target,id);
@@ -229,7 +234,7 @@ public partial class Studio {
   try{at=(int)Json.Number(d["frame"]);total=(int)Json.Number(d["total"]);write=(string)d["step"]=="write";}catch{return;}
   jobPercent=total<1?-1:at*100.0/total;jobNote=write?T.DepthWriting:T.DepthModelRun;jobOf=string.Format(T.FrameOf,Math.Min(total,at),total);
   ShowJob();
-  SetFrame(Math.Max(0,Math.Min(video.Count-1,at-1)));
+  SetFrame(Math.Max(0,Math.Min(video.Count-1,At(at-1))));
  }
  // Only the working folder of that very process. The driver may hold a file for a moment.
  static void RemovePartial(string target,int id){

@@ -41,6 +41,20 @@ module.exports=function open(input,memory=400e6){
   return cache.get(i)
  }}
 }
+// The pictures that are worked on: those of the stretch [a,b], each once. A repeated picture is not work of its own,
+// and it is not a moment without motion either. real[k] is the video frame of the k-th picture; of[i] is the picture
+// that video frame i shows, -1 outside the stretch. Frames past the end of the video are left out.
+module.exports.distinct=async(src,total,[a,b]=[0,total-1])=>{
+ const seen=require('./repeat.cjs').repeats(src.size),real=[],of=Array(total).fill(-1),none=new Uint8Array(0)
+ for(let i=a;i<=Math.min(b,total-1);i++){
+  const picture=await src.get(i),first=a+seen(picture||none)
+  if(picture&&first<i)of[i]=of[first]
+  else{of[i]=real.length;real.push(i)}
+ }
+ return {real,of,size:src.size,close:src.close,get:async k=>k>=0&&k<real.length?src.get(real[k]):null}
+}
+// A list over the pictures, over the frames of the video again. A repeated frame holds the very same entry.
+module.exports.spread=(list,of)=>of.map(k=>k<0?null:list[k])
 // Number of frames, from a decode to nothing.
 module.exports.count=input=>{
  const p=spawnSync(bin,['-hide_banner','-nostdin','-protocol_whitelist','file','-i',input,'-fps_mode','passthrough','-vf','scale=64:36','-f','rawvideo','-y',process.platform==='win32'?'NUL':'/dev/null'],{windowsHide:true,encoding:'utf8',maxBuffer:2**28})

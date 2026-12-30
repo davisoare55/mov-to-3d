@@ -161,9 +161,90 @@ function adjust(cams,free,points,{f,cx,cy},rounds,enough=1e-4){
  }
  points.forEach((p,i)=>{p.X=Xs[i]})
 }
+// Rotation, scale and shift that best take the points B onto the points A (Horn's quaternion method).
+function similar(B,A){
+ const n=A.length,mean=P=>[0,1,2].map(k=>P.reduce((s,p)=>s+p[k],0)/n),a=mean(A),b=mean(B),S=Array(9).fill(0)
+ let spread=0
+ A.forEach((p,i)=>{const q=B[i];for(let r=0;r<3;r++){spread+=(q[r]-b[r])**2;for(let c=0;c<3;c++)S[3*r+c]+=(q[r]-b[r])*(p[c]-a[c])}})
+ const [xx,xy,xz,yx,yy,yz,zx,zy,zz]=S
+ const M=[[xx+yy+zz,yz-zy,zx-xz,xy-yx],[yz-zy,xx-yy-zz,xy+yx,zx+xz],[zx-xz,xy+yx,yy-xx-zz,yz+zy],[xy-yx,zx+xz,yz+zy,zz-xx-yy]],V=M.map((r,i)=>r.map((_,j)=>+(i===j)))
+ // Jacobi rotations: the eigenvector of the largest eigenvalue is the turn as a quaternion.
+ for(let sweep=0;sweep<30;sweep++)for(let p=0;p<3;p++)for(let q=p+1;q<4;q++){
+  if(Math.abs(M[p][q])<1e-14)continue
+  const t=.5*Math.atan2(2*M[p][q],M[q][q]-M[p][p]),c=Math.cos(t),d=Math.sin(t)
+  for(const R of [M,V])for(let k=0;k<4;k++){const u=R[k][p],v=R[k][q];R[k][p]=c*u-d*v;R[k][q]=d*u+c*v}
+  for(let k=0;k<4;k++){const u=M[p][k],v=M[q][k];M[p][k]=c*u-d*v;M[q][k]=d*u+c*v}
+ }
+ const top=[0,1,2,3].reduce((m,i)=>M[i][i]>M[m][m]?i:m),[w,x,y,z]=V.map(r=>r[top])
+ const R=[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y),2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x),2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]
+ const turned=q=>[0,1,2].map(k=>R[3*k]*q[0]+R[3*k+1]*q[1]+R[3*k+2]*q[2])
+ const scale=A.reduce((s,p,i)=>{const r=turned(B[i].map((v,k)=>v-b[k]));return s+r[0]*(p[0]-a[0])+r[1]*(p[1]-a[1])+r[2]*(p[2]-a[2])},0)/spread
+ const shift=turned(b).map((v,k)=>a[k]-scale*v)
+ return {scale,R,shift,point:q=>turned(q).map((v,k)=>scale*v+shift[k])}
+}
+// A camera of the reconstruction B, moved into the coordinates of A. Its picture does not change.
+function carry(cam,{scale,R,shift}){
+ const Q=mul(cam.R,[R[0],R[3],R[6],R[1],R[4],R[7],R[2],R[5],R[8]])
+ return {R:Q,t:[0,1,2].map(k=>scale*cam.t[k]-(Q[3*k]*shift[0]+Q[3*k+1]*shift[1]+Q[3*k+2]*shift[2]))}
+}
+// A camera cannot turn much more than its picture moves. A larger turn into frame i shows two results that did
+// not fit: each is explained by its own points.
+function jump(tracks,f,frames,i){
+ const a=frames[i-1],b=frames[i]
+ if(!a||!b)return false
+ const moved=[]
+ for(const t of tracks){const p=t.p[i-1-t.s],q=t.p[i-t.s];if(p&&q)moved.push(Math.hypot(q[0]-p[0],q[1]-p[1]))}
+ const trace=a.R.reduce((s,v,k)=>s+v*b.R[k],0),turned=f*Math.acos(Math.max(-1,Math.min(1,(trace-1)/2)))
+ return moved.length>=8&&turned>4*median(moved)+12
+}
+// How far a second result may be from the first one on the frames both measured: median turn in degrees, and the
+// distance between the camera positions as a share of their spread.
+const APART={turn:2,place:.1}
+// A second result with another focal length cannot be mixed with the first. It takes its place only when the
+// focal length of the first was a guess and it measures this share of the shot more, the same frames included.
+const INSTEAD={more:.2,kept:.9}
+// The first result, with the frames that only the second one measured, moved onto it. The frames of the first
+// stay exactly as they were. null when the two do not agree where both measured, or nothing is gained.
+function extend(tracks,first,second){
+ if(!second)return null
+ if(second.f!==first.f){
+  const had=first.frames.filter(Boolean).length,has=second.frames.filter(Boolean).length,kept=first.frames.filter((p,i)=>p&&second.frames[i]).length
+  return !first.measured&&has>=had+INSTEAD.more*first.frames.length&&kept>=INSTEAD.kept*had?second:null
+ }
+ const both=first.frames.flatMap((p,i)=>p&&second.frames[i]?[i]:[])
+ if(both.length<12)return null
+ // The turn between the two worlds, from the three axes of every camera both have. Signs cancel any shift.
+ const axes=d=>both.flatMap(i=>[0,1,2].flatMap(k=>{const x=d.frames[i].R.slice(3*k,3*k+3);return [x,x.map(v=>-v)]}))
+ const Q=similar(axes(second),axes(first)).R,turned=X=>[0,1,2].map(k=>Q[3*k]*X[0]+Q[3*k+1]*X[1]+Q[3*k+2]*X[2])
+ const mean=P=>[0,1,2].map(k=>P.reduce((s,p)=>s+p[k],0)/P.length)
+ const X=both.map(i=>turned(second.frames[i].C)),Y=both.map(i=>first.frames[i].C),x=mean(X),y=mean(Y)
+ let xy=0,xx=0,yy=0
+ X.forEach((p,n)=>{for(let k=0;k<3;k++){xy+=(p[k]-x[k])*(Y[n][k]-y[k]);xx+=(p[k]-x[k])**2;yy+=(Y[n][k]-y[k])**2}})
+ const scale=xy/xx,shift=y.map((v,k)=>v-scale*x[k]),move=C=>turned(C).map((v,k)=>scale*v+shift[k])
+ if(!(scale>0&&scale<Infinity))return null
+ const inverse=[Q[0],Q[3],Q[6],Q[1],Q[4],Q[7],Q[2],Q[5],Q[8]]
+ const turn=median(both.map(i=>{const R=mul(second.frames[i].R,inverse),trace=R.reduce((s,v,k)=>s+v*first.frames[i].R[k],0);return Math.acos(Math.max(-1,Math.min(1,(trace-1)/2)))*57.3}))
+ const place=Math.sqrt(X.reduce((s,p,n)=>s+p.reduce((q,v,k)=>q+(scale*v+shift[k]-Y[n][k])**2,0),0)/yy)
+ if(!(turn<=APART.turn&&place<=APART.place))return null
+ let added=0
+ const frames=first.frames.map((p,i)=>{
+  const q=second.frames[i]
+  if(p||!q)return p
+  added++
+  return {C:move(q.C),R:mul(q.R,inverse),inliers:q.inliers}
+ })
+ // Where the two meet, the camera must go on without a jump.
+ if(!added||frames.some((p,i)=>i&&!first.frames[i]!==!first.frames[i-1]&&jump(tracks,first.f,frames,i)))return null
+ // Scene points that only the added frames see come along.
+ const fresh=second.seen.flatMap(([s,e],j)=>first.frames.slice(s,e+1).some(Boolean)?[]:[j])
+ return {...first,frames,cloud:[...first.cloud,...fresh.map(j=>move(second.cloud[j]))],seen:[...first.seen,...fresh.map(j=>second.seen[j])],added}
+}
+// A shot measured in all but this share of its frames is complete: nothing more is tried.
+const WHOLE=.98
 const PER_KEY=350
 // fit: the given f is only a starting point, refine it from the shot. The result says if it was measured.
-function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
+// joining: put together the parts of a broken shot, for a second look at one that came out partial.
+function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY,joining){
  tracks=tracks.filter(t=>t.p.length>=5)
  const at=(t,i)=>t.p[i-t.s],has=(t,i)=>i>=t.s&&i<t.s+t.p.length
  const K={f,cx,cy},off=(cam,X,[u,v])=>{const q=view(cam,X);return q[2]>1e-6?Math.hypot(K.f*q[0]/q[2]+cx-u,K.f*q[1]/q[2]+cy-v):Infinity}
@@ -220,9 +301,9 @@ function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
   }finally{ms.forEach(x=>x.delete())}
  }
  let most=0
- function build(allowed){
+ function start(allowed){
   // Start from the pair of keyframes with the most reliable depth.
-  let start=null
+  let pair=null
   const tries=[]
   for(let a=0;a<M;a++)if(allowed(a))for(let b=Math.min(M-1,a+10);b>a;b--){
    const both=inKey[a].filter(t=>has(t,keys[b]))
@@ -248,13 +329,17 @@ function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
    try{fit=solve(keep.map(k=>pairs[k]),K.f,cx,cy,fit)}catch{continue}
    const angles=fit.points.filter(Boolean).map(({X})=>{const d=X.map((v,k)=>v-fit.C[k]);return Math.acos(Math.min(1,(X[0]*d[0]+X[1]*d[1]+X[2]*d[2])/Math.hypot(...X)/Math.hypot(...d)))*57.3})
    const angle=median(angles),score=angles.length*Math.min(angle,6)
-   if(angles.length>=30&&angle>1&&(!start||score>start.score))start={score,a,b,fit}
+   if(angles.length>=30&&angle>1&&(!pair||score>pair.score))pair={score,a,b,fit}
   }
-  if(!start)return null
+  if(!pair)return null
   K.f=f
   const cams=Array(M).fill(null)
   tracks.forEach(t=>{t.X=null})
-  cams[start.a]={R:[1,0,0,0,1,0,0,0,1],t:[0,0,0]};cams[start.b]={R:start.fit.R.flat(),t:start.fit.t}
+  cams[pair.a]={R:[1,0,0,0,1,0,0,0,1],t:[0,0,0]};cams[pair.b]={R:pair.fit.R.flat(),t:pair.fit.t}
+  return grow(cams,pair.a,allowed)
+ }
+ // Adds keyframes next to the known ones, then measures every frame. The camera of keyframe anchor stays put.
+ function grow(cams,anchor,allowed){
   const seen=t=>t.k.filter(q=>cams[q])
   function locate(t){
    const ks=seen(t);if(ks.length<2)return
@@ -274,8 +359,8 @@ function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
    used.forEach((t,i)=>{t.X=points[i].X;if(!points[i].o.every(([q,u,v])=>off(cams[q],t.X,[u,v])<2.5))t.X=null})
   }
   const known=()=>cams.flatMap((c,q)=>c?[q]:[])
-  const whole=(rounds,enough)=>refine(known().filter(q=>q!==start.a),rounds,enough)
-  tracks.forEach(locate);whole(15)
+  const whole=(rounds,enough)=>refine(known().filter(q=>q!==anchor),rounds,enough)
+  tracks.forEach(t=>{if(!t.X)locate(t)});whole(15)
   let done=0
   for(const dead=new Set();;){
    const ks=known(),next=keys.map((_,q)=>[q,ks.reduce((b,k)=>Math.abs(k-q)<Math.abs(b-q)?k:b)]).filter(([q,near])=>!cams[q]&&Math.abs(q-near)<=3&&allowed(q)&&!dead.has(q))
@@ -285,7 +370,7 @@ function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
    if(!r||r.inliers<15||r.inliers<.4*r.total){dead.add(next.q);continue}
    cams[next.q]=r.cam;dead.clear()
    inKey[next.q].forEach(t=>{if(!t.X)locate(t)})
-   refine(known().filter(q=>q!==start.a&&Math.abs(q-next.q)<7),5)
+   refine(known().filter(q=>q!==anchor&&Math.abs(q-next.q)<7),5)
    if(++done%12===0)whole(5)
   }
   for(let i=0;i<3;i++){tracks.forEach(t=>{if(!t.X)locate(t)});whole(12)}
@@ -305,7 +390,7 @@ function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
   let sum=0,total=0
   for(const t of tracks)for(const q of seen(t)){total++;sum+=t.X?Math.min(off(cams[q],t.X,at(t,keys[q])),2)**2:4}
   // Mean distance, in grid pixels, between the agreeing points and where the camera puts them.
-  return {frames,error:agree?apartness/agree:undefined,solid,count:frames.filter(Boolean).length,range:[ks[0],ks.at(-1)],f:K.f,measured,score:{cost:sum/total,cover:ks.length/M}}
+  return {frames,error:agree?apartness/agree:undefined,solid,points:solid.map(t=>({t,X:t.X})),count:frames.filter(Boolean).length,range:[ks[0],ks.at(-1)],f:K.f,measured,score:{cost:sum/total,cover:ks.length/M},cams:cams.slice(),at:new Map(tracks.filter(t=>t.X).map(t=>[t,t.X])),anchor}
   // Moves the focal length to where the reprojection cost is lowest. Each trial starts from the solution
   // stretched to that length. The usual value stays when the cost cannot tell them clearly apart.
   function settle(){
@@ -337,15 +422,102 @@ function long(cv,solve,N,tracks,f,cx,cy,fit,perKey=PER_KEY){
    return false
   }
  }
- // A cut or a lost stretch splits the shot. Keep the longest part: the others have an unrelated scale.
+ // Two parts that follow some of the same points have scales and positions of their own. The similarity that
+ // takes one onto the other is accepted only when the points then land where both parts saw them.
+ function align(A,B){
+  const common=tracks.filter(t=>A.at.has(t)&&B.at.has(t))
+  if(common.length<8)return null
+  K.f=A.f
+  const views=(part,t,X)=>median(t.k.filter(q=>part.cams[q]).map(q=>off(part.cams[q],X,at(t,keys[q]))))
+  const agrees=(S,cams)=>common.filter(t=>views(A,t,S.point(B.at.get(t)))<3&&views({cams},t,A.at.get(t))<3)
+  const fit=set=>{const S=similar(set.map(t=>B.at.get(t)),set.map(t=>A.at.get(t)));return S.scale>0&&S.scale<Infinity?S:null}
+  const moved=S=>B.cams.map(c=>c&&carry(c,S))
+  let keep=[]
+  for(let i=0;i<400;i++){
+   const pick=new Set();while(pick.size<3)pick.add(common[random(common.length)])
+   const S=fit([...pick])
+   if(!S)continue
+   const inside=agrees(S,moved(S))
+   if(inside.length>keep.length)keep=inside
+  }
+  if(keep.length<8||keep.length<.4*common.length)return null
+  return fit(keep)
+ }
+ // Parts that meet have almost no 3D point in common. But the camera cannot jump between neighbouring frames:
+ // the turn between them comes from the points followed across, the position is the same and the scale is taken
+ // from how far the scene is from there. Only a starting point, the joint adjustment has to prove it.
+ function bridge(A,B){
+  K.f=A.f
+  let i,j,gap=5
+  A.frames.forEach((p,a)=>{if(p)for(let b=a-gap+1;b<a+gap;b++)if(B.frames[b]&&Math.abs(a-b)<gap){gap=Math.abs(a-b);i=a;j=b}})
+  if(gap>4)return null
+  const ray=([u,v])=>{const d=[(u-cx)/K.f,(v-cy)/K.f,1],l=Math.hypot(...d);return d.map(x=>x/l)}
+  const both=tracks.filter(t=>has(t,i)&&has(t,j)),pairs=both.map(t=>[ray(at(t,i)),ray(at(t,j))])
+  // A turn that the points agree on: both signs of each ray keep the mean at zero.
+  const fit=set=>similar(set.flatMap(([a])=>[a,a.map(x=>-x)]),set.flatMap(([,b])=>[b,b.map(x=>-x)])).R
+  let set=pairs,R
+  for(let k=0;k<4&&set.length>=8;k++){
+   R=fit(set)
+   const miss=pairs.map(([a,b])=>K.f*Math.hypot(...[0,1,2].map(r=>R[3*r]*a[0]+R[3*r+1]*a[1]+R[3*r+2]*a[2]-b[r])))
+   const limit=Math.max(1.5,2*median(miss))
+   set=pairs.filter((_,n)=>miss[n]<limit)
+  }
+  if(!R||set.length<8)return null
+  const a=A.frames[i],b=B.frames[j],Ca=center(a),Cb=center(b),far=(X,C)=>Math.hypot(X[0]-C[0],X[1]-C[1],X[2]-C[2])
+  const common=both.filter(t=>A.at.has(t)&&B.at.has(t))
+  const scale=common.length>=3?median(common.map(t=>far(A.at.get(t),Ca)/far(B.at.get(t),Cb))):median(tracks.filter(t=>has(t,i)&&A.at.has(t)).map(t=>far(A.at.get(t),Ca)))/median(tracks.filter(t=>has(t,j)&&B.at.has(t)).map(t=>far(B.at.get(t),Cb)))
+  if(!(scale>0&&scale<Infinity))return null
+  const T=M=>[M[0],M[3],M[6],M[1],M[4],M[7],M[2],M[5],M[8]],Q=mul(mul(T(a.R),T(R)),b.R),turned=[0,1,2].map(k=>Q[3*k]*Cb[0]+Q[3*k+1]*Cb[1]+Q[3*k+2]*Cb[2])
+  const shift=Ca.map((v,k)=>v-scale*turned[k])
+  return {scale,R:Q,shift,point:X=>[0,1,2].map(k=>scale*(Q[3*k]*X[0]+Q[3*k+1]*X[1]+Q[3*k+2]*X[2])+shift[k])}
+ }
+ // Frames that B measured and A did not: what a join is for.
+ const fresh=(A,B)=>B.frames.filter((p,i)=>p&&!A.frames[i]).length
+ // Both parts in one reconstruction, grown and adjusted again. Kept only when both survive it, the frames are
+ // explained about as well as before and enough points hold on to both sides.
+ function join(A,B,allowed){
+  for(const find of [align,bridge]){
+   const S=find(A,B)
+   if(!S)continue
+   K.f=A.f
+   const cams=A.cams.map((c,q)=>c??(B.cams[q]&&carry(B.cams[q],S)))
+   tracks.forEach(t=>{t.X=A.at.get(t)??(B.at.has(t)?S.point(B.at.get(t)):null)})
+   // All points together first, so that a rough start does not throw away the ones that tie the parts.
+   const tied=tracks.filter(t=>t.X),points=tied.map(t=>({X:t.X,o:t.k.filter(q=>cams[q]).map(q=>[q,...at(t,keys[q])])}))
+   adjust(cams,cams.flatMap((c,q)=>c&&q!==A.anchor?[q]:[]),points,K,40,1e-5)
+   tied.forEach((t,i)=>{t.X=points[i].o.every(([q,u,v])=>off(cams[q],points[i].X,[u,v])<2.5)?points[i].X:null})
+   most=0
+   const d=grow(cams,A.anchor,allowed)
+   const across=tracks.filter(t=>t.k.some(q=>A.cams[q])&&t.k.some(q=>B.cams[q])),held=across.filter(t=>d.at.has(t)).length
+   if(d.count>=A.count+Math.max(1,.8*fresh(A,B))&&d.error<=1.25*Math.max(A.error,B.error)&&held>=12&&held>=.3*across.length&&!d.frames.some((p,i)=>jump(tracks,K.f,d.frames,i)))return d
+  }
+  return null
+ }
+ // A cut or a lost stretch splits the shot. Parts that share points are joined into one. Of those that cannot
+ // be, keep the longest: the others have an unrelated scale.
  let best=null
- const used=new Set()
- for(let i=0;i<4;i++){
-  const part=build(q=>!used.has(q))
+ const used=new Set(),parts=[]
+ for(let i=0;i<(joining?8:4);i++){
+  const part=start(q=>!used.has(q))
   if(!part)break
-  if(!best||part.count>best.count)best={...part,points:part.solid.map(t=>({t,X:t.X}))}
+  parts.push(part)
+  if(!best||part.count>best.count)best=part
   for(let q=part.range[0];q<=part.range[1];q++)used.add(q)
   if(M-used.size<4)break
+ }
+ if(best&&joining){
+  const left=new Set(parts)
+  left.delete(best)
+  for(let again=true;again&&best.count<WHOLE*N;){
+   again=false
+   for(const other of [...left].sort((a,b)=>fresh(best,b)-fresh(best,a))){
+    if(other.count<5||!fresh(best,other))continue
+    const d=join(best,other,()=>true)
+    if(!d)continue
+    best=d;left.delete(other);again=true
+    break
+   }
+  }
  }
  if(!best||best.count<5)return null
  // First measured camera at the origin, median depth 3.
@@ -387,4 +559,4 @@ function focal(cx,cy,probe){
  // The search is only good to a few percent: a value this close to the usual one is not a measurement.
  return Math.abs(Math.log(times))<Math.log(1.1)?usual:{f:.9*times*2*Math.max(cx,cy),measured:true,seen}
 }
-if(typeof module!=='undefined')module.exports={long,adjust,focal,stretch,refit,downhill,turn,mul,solveSym}
+if(typeof module!=='undefined')module.exports={long,adjust,focal,stretch,refit,downhill,turn,mul,solveSym,similar,carry,extend}

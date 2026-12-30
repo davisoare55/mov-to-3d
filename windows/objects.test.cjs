@@ -147,3 +147,78 @@ test('Predicting the next turn hundreds of times keeps a real rotation',()=>{
  const turn=F.mm(R,F.transpose(before))
  assert.ok(Math.abs(F.norm(F.log(turn))-Math.hypot(.01,.05,.02))<1e-6)
 })
+
+// A bottle that goes down and out of the picture, as the tracker sees it: the silhouette clipped to the picture.
+function clip(loop,[W,H]){
+ for(const [k,limit,sign] of [[0,0,1],[0,W,-1],[1,0,1],[1,H,-1]]){
+  const out=[]
+  loop.forEach((a,i)=>{const b=loop[(i+1)%loop.length],da=sign*(a[k]-limit),db=sign*(b[k]-limit);if(da>=0)out.push(a);if(da*db<0)out.push(a.map((v,j)=>v+(b[j]-v)*da/(da-db)))})
+  loop=out
+ }
+ return loop
+}
+function leaving(n=30){
+ const R=[Math.cos(.3),-Math.sin(.3),0,Math.sin(.3),Math.cos(.3),0,0,0,1],poses=[],frames=[]
+ for(let i=0;i<n;i++){
+  const t=[-.5,.2+Math.max(0,i-5)*.12,5],whole=bottle.rim(R,t).map(p=>F.project(cam,p)),seen=clip(whole,size)
+  poses.push({R,t})
+  if(seen.length<8){frames.push(null);continue}
+  const x=seen.map(p=>p[0]),y=seen.map(p=>p[1]),box=[Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)]
+  // Many points along the outline, as a mask has.
+  const loop=seen.flatMap((a,k)=>{const b=seen[(k+1)%seen.length],m=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/3);return Array.from({length:m},(_,j)=>[a[0]+(b[0]-a[0])*j/m,a[1]+(b[1]-a[1])*j/m])})
+  frames.push({loops:[Float32Array.from(loop.flat())],box,area:1,cut:box[3]>size[1]-3,points:[]})
+ }
+ return {poses,followed:{frames}}
+}
+test('a solid leaving the picture keeps its size, distance and middle; only a few frames are predicted',()=>{
+ const {poses,followed}=leaving()
+ // What one frame alone says is only trusted while all of it shows.
+ const alone=poses.map((p,i)=>followed.frames[i]&&!followed.frames[i].cut?p:null),got=lathe.edges(cam,bottle,followed,alone)
+ const cut=got.map((g,i)=>g?.edge==='cut'?i:-1).filter(i=>i>=0),guess=got.map((g,i)=>g?.edge==='guess'?i:-1).filter(i=>i>=0)
+ assert.ok(cut.length>=3,'measured from a part: '+cut)
+ assert.ok(guess.length>0&&guess.length<=12,'predicted: '+guess)
+ assert.ok(cut.every(i=>followed.frames[i]))
+ for(const i of cut){
+  assert.ok(Math.abs(got[i].t[2]/poses[i].t[2]-1)<.04,'distance '+i)
+  assert.ok(Math.hypot(...F.project(cam,got[i].t).map((v,k)=>v-F.project(cam,poses[i].t)[k]))<15,'middle '+i)
+ }
+ // Far out of the picture and out of sight nothing is made up.
+ assert.equal(got[29],null)
+ // Without any frame showing all of it, nothing changes.
+ const none=alone.map(()=>null)
+ assert.deepEqual(lathe.edges(cam,bottle,followed,none),none)
+})
+test('the middle of an outline cut by the border comes from the side that is seen and the size of before',()=>{
+ const {middle}=require('./follow.cjs'),refs=[{i:0,box:[600,500,700,700],at:[650,600]}]
+ // Gone down by 100: half of it below the picture.
+ assert.deepEqual(middle(refs,1,[600,600,700,720],size),[650,700])
+ assert.deepEqual(middle(refs,1,[600,650,700,720],size),[650,750])
+ assert.deepEqual(middle(refs,1,[0,500,40,700],size),[-10,600])
+ assert.deepEqual(middle([],1,[0,500,40,700],size),[20,600])
+})
+test('a predicted frame without a cut is kept, marked, with the part that would be seen',()=>{
+ const R=[1,0,0,0,1,0,0,0,1],helpers={frameBox:b=>b.map((v,i)=>v/size[i%2]),outline:()=>[],scale:1},shape={...F.cylinder(.5),size:[.5,1]}
+ const seen={t:[0,0,5],R,spin:false,error:1},P=shape.rim(R,seen.t).map(p=>F.project(cam,p)),loops=[Float32Array.from(M.hull(P).flatMap(i=>P[i]))]
+ const followed={frames:[0,1,2,3].map(i=>i<3?{box:[580,250,700,470],area:26000,cut:false,loops}:null)}
+ const got={shape,rotation:'axis',frames:[seen,seen,seen,{t:[0,1.8,5],R,spin:false,iou:0,error:0,edge:'guess'}]}
+ const f=body(cam,null,{id:1,name:'Lata'},'cylinder',got,followed,helpers).frames[3]
+ assert.ok(f.guess&&f.cut&&f.R&&!f.outline.length)
+ assert.ok(f.box.every(v=>v>=0&&v<=1)&&f.box[3]===1)
+})
+test('repeated pictures are worked once and get the very same result; the stretch bounds the work',async()=>{
+ const open=require('./frames.cjs'),range=require('./range.cjs')
+ const picture=v=>new Uint8Array(64*48*3).fill(v),film=[10,10,40,70,70,100,130]
+ let last=-1
+ const src={size:[64,48],close:()=>{},get:async i=>{last=Math.max(last,i);return picture(film[i])}}
+ const work=await open.distinct(src,7,[1,5])
+ assert.deepEqual(work.real,[1,2,3,5])
+ assert.deepEqual(work.of,[-1,0,1,2,2,3,-1])
+ assert.equal(last,5)
+ const list=[{a:1},{a:2},{a:3},{a:4}],all=open.spread(list,work.of)
+ assert.equal(all[3],all[4])
+ assert.equal(all[0],null)
+ assert.equal(all.length,7)
+ assert.deepEqual(range('3-9'),[3,9])
+ assert.equal(range(''),null)
+ assert.throws(()=>range('9-3'))
+})

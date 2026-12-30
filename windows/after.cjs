@@ -2,7 +2,7 @@
 // Usage: node after.cjs result.json video.mp4 new.jsx [objects.json|- [depth-folder]]
 // With "-" as result.json the camera stands still and only the objects are exported.
 const fs=require('node:fs'),path=require('node:path')
-const {inspect}=require('./decoder.cjs')
+const {inspect}=require('./decoder.cjs'),wire=require('./wire.cjs')
 const windows=process.platform==='win32'
 const NULLS=30
 
@@ -57,7 +57,7 @@ function checked(o,d,info){
 function prepare(d,info,o,limit){
  const objects=o===undefined?[]:checked(o,d,info),still=!d
  if(still){
-  if(!objects.some(j=>j.frames.some(Boolean)))throw Error('Nenhum objeto foi medido.')
+  if(!o.empty&&!objects.some(j=>j.frames.some(Boolean)))throw Error('Nenhum objeto foi medido.')
   d={f:o.f,width:o.width,height:o.height,cloud:[],frames:info.times.map(()=>({C:[0,0,0],R:[1,0,0,0,1,0,0,0,1]}))}
  }
  if(!d||!Array.isArray(d.cloud)||!Array.isArray(d.frames)||!(d.f>0))throw Error('Este JSON não é do modo câmera 3D.')
@@ -84,7 +84,7 @@ function prepare(d,info,o,limit){
  // point it sees lands on the comp center, so new 3D layers appear inside the scene at 100%.
  // Deep scenes shrink further: the far end (95%) stays within 1.25 times the zoom distance.
  const start=d.frames[measured[0]],near=points.filter(p=>p.at[0]===measured[0])
- const depth=(still?objects.flatMap(j=>j.frames.flatMap(f=>f?[f.t[2]]:[])):(near.length?near:points).map(p=>p.z)).sort((a,b)=>a-b),zoom=d.f*w/W,scale=zoom*Math.min(1/depth[depth.length>>1],1.25/depth[Math.floor(.95*(depth.length-1))])
+ const depth=(o?.empty?[1]:still?objects.flatMap(j=>j.frames.flatMap(f=>f?[f.t[2]]:[])):(near.length?near:points).map(p=>p.z)).sort((a,b)=>a-b),zoom=d.f*w/W,scale=zoom*Math.min(1/depth[depth.length>>1],1.25/depth[Math.floor(.95*(depth.length-1))])
  // Long shots: walk through the video and keep some nulls in view at all times. When the same points stay
  // visible, few are picked: walk again asking for more in each view.
  let chosen=seen?[]:select(points,NULLS)
@@ -100,7 +100,7 @@ function prepare(d,info,o,limit){
  const layers=objects.flatMap(j=>{
   const seen=measured.filter(i=>j.frames[i])
   if(!seen.length)return []
-  const size=i=>{const {box:b,t}=j.frames[i];return Math.sqrt(Math.max(0,(b[2]-b[0])*W*(b[3]-b[1])*H))*t[2]}
+  const size=apparent(j,W,H)
   const posed=seen.filter(i=>j.frames[i].R)
   // A frame measured as an outline alone has no turn: it keeps the last one in the scene (the first, before any).
   let k=posed[0]
@@ -110,22 +110,34 @@ function prepare(d,info,o,limit){
   const scales=(j.shape==='other'||!posed.length&&j.shape!=='ball'&&j.shape!=='point')&&size(seen[0])>0?seen.map(i=>size(i)/size(seen[0])):null
   return [{j,seen,posed,turns,scales}]
  })
- return {d,objects,layers,still,W,H,duration,measured,start,zoom,scale,chosen}
+ // With a chosen stretch of the video, frames outside it are not missing: they were not asked for.
+ const within=(range,i)=>!Array.isArray(range)||i>=range[0]&&i<=range[1]
+ return {d,objects,layers,still,W,H,duration,measured,start,zoom,scale,chosen,within}
+}
+// The size of what is seen of an object, freed of its distance. A box cut by the border of the picture is smaller
+// than the object: such a frame has the size of the nearest whole one, when there is any.
+function apparent(j,W,H){
+ const whole=j.frames.flatMap((f,i)=>f&&!f.cut&&!(f.box[0]<=.004||f.box[1]<=.004||f.box[2]>=.996||f.box[3]>=.996)?[i]:[])
+ return i=>{
+  const from=!whole.length?i:whole.reduce((a,b)=>Math.abs(b-i)<Math.abs(a-i)?b:a),{box:b,t}=j.frames[from]
+  return Math.sqrt(Math.max(0,(b[2]-b[0])*W*(b[3]-b[1])*H))*t[2]
+ }
 }
 // The object origin in the world of the camera JSON.
 const origin=({C,R},t)=>[0,1,2].map(k=>C[k]+R[k]*t[0]+R[3+k]*t[1]+R[6+k]*t[2])
-function scene(d,info,video,o){
+// wireframe: also the mesh of each solid, as shape layers on its null.
+function scene(d,info,video,o,wireframe){
  const {w,h,fps,times}=info
  const P=prepare(d,info,o,duration=>{if(!(fps>=1&&fps<=99&&w<=30000&&duration<=10800))throw Error('O After não aceita este fps, tamanho ou duração.')})
- const {still,duration,measured,start,zoom,scale,chosen}=P
+ const {still,duration,measured,start,zoom,scale,chosen,within}=P
  d=P.d
  const world=X=>{const [x,y,z]=local(start,X);return [w/2+scale*x,h/2+scale*y,scale*z-zoom]}
  const turned=R=>[0,1,2].flatMap(r=>[0,1,2].map(c=>[0,1,2].reduce((s,k)=>s+R[3*r+k]*start.R[3*c+k],0)))
  const gaps=[]
  d.frames.forEach((p,i)=>{
-  if(p)return
+  if(p||!within(d.range,i))return
   const end=i+1<times.length?times[i+1]:duration
-  if(i&&!d.frames[i-1])gaps.at(-1).end=end
+  if(i&&!d.frames[i-1]&&within(d.range,i-1))gaps.at(-1).end=end
   // key: one-based index of the last measured key before the gap, 0 when there is none.
   else gaps.push({start:times[i],end,key:measured.filter(j=>j<i).length})
  })
@@ -137,9 +149,9 @@ function scene(d,info,video,o){
  // One null per object, posed through the camera of each frame and scaled like the points.
  const parts=[]
  const layers=P.layers.map(({j,seen,turns,scales})=>{
-  const away=[]
+  const away=[],range=j.range||o.range||d.range
   for(let i=0;i<times.length;i++){
-   if(d.frames[i]&&j.frames[i])continue
+   if(d.frames[i]&&j.frames[i]||!within(range,i))continue
    const end=i+1<times.length?times[i+1]:duration
    if(away.length&&away.at(-1).last===i-1)Object.assign(away.at(-1),{end,last:i})
    else away.push({start:times[i],end,last:i})
@@ -150,6 +162,14 @@ function scene(d,info,video,o){
   // Object to composition: object to camera, camera to world, world to the first camera.
   if(turns)layer.rot=track(seen,(i,n)=>{const k=turns[n];return orientation(transpose(product(start.R,product(transpose(d.frames[k].R),j.frames[k].R))))})
   if(scales)layer.scale=track(seen,(i,n)=>Array(3).fill(100*scales[n]))
+  // Frames where the position was predicted, not measured (entering or leaving the picture): one marker per stretch.
+  const guessed=runs(seen.filter(i=>j.frames[i].guess===true))
+  if(guessed.length)layer.guesses=guessed.map(([a,b])=>({start:times[a],end:b+1<times.length?times[b+1]:duration}))
+  if(wireframe){
+   const turn=new Map(seen.map((i,n)=>[i,layer.rot?matrix(layer.rot.values[n]):IDENTITY]))
+   const layers=wire({j,seen,parent:i=>turn.get(i),first:start.R,camera:i=>d.frames[i].R,orientation,rigid,scale,zoom,long:Math.max(w,h),times})
+   if(layers)layer.wire=layers
+  }
   // Points of one part ("Mão direita: pulso") get one label colour: After has no layer groups.
   if(j.shape==='point'){
    const part=j.name.split(':')[0]
@@ -160,6 +180,13 @@ function scene(d,info,video,o){
  })
  if(layers.length)data.objects=layers
  return data
+}
+const IDENTITY=[1,0,0,0,1,0,0,0,1]
+// The rotation After builds from these orientation angles: Rx*Ry*Rz.
+function matrix(v){
+ const [a,b,c]=v.map(x=>x*Math.PI/180)
+ return product([1,0,0,0,Math.cos(a),-Math.sin(a),0,Math.sin(a),Math.cos(a)],
+  product([Math.cos(b),0,Math.sin(b),0,1,0,-Math.sin(b),0,Math.cos(b)],[Math.cos(c),-Math.sin(c),0,Math.sin(c),Math.cos(c),0,0,0,1]))
 }
 // Added to the script only when there are objects.
 const OBJECTS=`        for(var j=d.objects.length-1;j>=0;j--){
@@ -244,8 +271,20 @@ function script(data){
  const payload=JSON.stringify(data).replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
  // The label line only for points, so scripts of plain objects stay as they were.
  const block=data.objects?.some(o=>o.label)?OBJECTS.replace('item.name=obj.name;\n',m=>m+'            if(obj.label) item.label=obj.label;\n'):OBJECTS
- let code=data.objects?JSX.replace('        var cam=',()=>block+'        var cam='):JSX
- if(data.depth)code=code.replace('comp.layers.add(footage).locked=true;\n',m=>m+DEPTH)
+ // Predicted positions and wireframes: added only when present, so other scripts stay as they were.
+ let body=block
+ const extra=text=>body=body.replace('            for(var m=0;m<obj.gaps.length;m++){',m=>text+m)
+ if(data.objects?.some(o=>o.guesses))extra(`            for(var q=0;obj.guesses && q<obj.guesses.length;q++){
+                var guess=new MarkerValue("posi\\u00e7\\u00e3o estimada");
+                guess.duration=obj.guesses[q].end-obj.guesses[q].start;
+                item.property("ADBE Marker").setValueAtTime(obj.guesses[q].start,guess);
+            }
+`)
+ const wired=data.objects?.some(o=>o.wire)
+ if(wired)extra('            for(var w=0;obj.wire && w<obj.wire.length;w++) wireframe(comp,item,obj.name,obj.wire[w]);\n')
+ let code=data.objects?JSX.replace('        var cam=',()=>body+'        var cam='):JSX
+ if(wired)code=code.replace('(function(d){\n',m=>m+wire.jsx)
+ if(data.depth)code=code.replace('comp.layers.add(footage).locked=true;\n',m=>m+(data.depth.start?DEPTH.replace('startTime=0;','startTime=d.depth.start;'):DEPTH))
  return code.replace('PAYLOAD',()=>payload)
 }
 // ExtendScript decodes % sequences in paths.
@@ -262,7 +301,7 @@ function rigid(R){
 // The same scene for the 3D programs, in the axes of the first measured camera (x right, y down, z forward),
 // sized so the median point stands 10 units away. A = object or camera to these axes, row by row.
 function model(d,info,o){
- const P=prepare(d,info,o),{start,W,H,measured,still}=P,{fps,times}=info
+ const P=prepare(d,info,o),{start,W,H,measured,still,within}=P,{fps,times}=info
  d=P.d
  const unit=10*P.scale/P.zoom,place=X=>local(start,X).map(v=>unit*v)
  // Frame number of each video frame, 0 for the first. In variable rate videos it follows the real time.
@@ -277,16 +316,16 @@ function model(d,info,o){
     k:layer.scales?layer.scales[n]:null,solid:!!j.frames[i].R}
   })
   // Where the object is on screen, 0..1, measured with or without a camera pose.
-  const area=i=>{const b=j.frames[i].box;return Math.sqrt(Math.max(0,(b[2]-b[0])*(b[3]-b[1])))}
+  const size=apparent(j,1,1),area=i=>size(i)/j.frames[i].t[2]
   const flat=(j.shape==='other'||!shown.some(i=>j.frames[i].R)&&j.shape!=='ball'&&j.shape!=='point')&&area(shown[0])>0
   const screen=shown.map(i=>{const [x,y,z]=j.frames[i].t;return {i,x:.5+d.f*x/z/W,y:.5+d.f*y/z/H,k:flat?area(i)/area(shown[0]):null}})
   const sizes=Array.isArray(j.size)&&j.size.every(v=>v>0)?j.size.map(v=>unit*v):null
   const profile=Array.isArray(j.profile)&&j.profile.length>1&&j.profile.every(v=>vector(v,2))?j.profile:null
-  return [{name:j.name,shape:j.shape,size:sizes,profile,keys,screen}]
+  return [{name:j.name,shape:j.shape,size:sizes,profile,keys,screen,range:j.range||o.range||d.range}]
  })
  return {at,W,H,f:d.f,still,
   camera:(still?[0]:measured).map(i=>({i,P:place(d.frames[i].C),A:product(start.R,transpose(d.frames[i].R))})),
-  points:P.chosen.map(p=>place(p.X)),objects,missing:times.flatMap((t,i)=>d.frames[i]?[]:[i])}
+  points:P.chosen.map(p=>place(p.X)),objects,missing:times.flatMap((t,i)=>d.frames[i]||!within(d.range,i)?[]:[i])}
 }
 // Runs of consecutive frames, as [first, last].
 const runs=list=>list.reduce((r,i)=>{if(r.length&&r.at(-1)[1]===i-1)r.at(-1)[1]=i;else r.push([i,i]);return r},[])
@@ -294,7 +333,7 @@ const runs=list=>list.reduce((r,i)=>{if(r.length&&r.at(-1)[1]===i-1)r.at(-1)[1]=
 function command(tool,ext,build,[json,video,out,objects,depth]){
  const still=json==='-'
  if(objects==='-')objects=undefined
- if(!json||!video||!out?.toLowerCase().endsWith(ext)||still&&!objects)throw Error('Uso: node '+tool+'.cjs resultado.json video.mp4 novo'+ext+' [objetos.json]')
+ if(!json||!video||!out?.toLowerCase().endsWith(ext)||still&&!objects&&!(depth&&ext==='.jsx'))throw Error('Uso: node '+tool+'.cjs resultado.json video.mp4 novo'+ext+' [objetos.json]')
  ;[video,out]=[video,out].map(p=>path.resolve(p))
  if(fs.existsSync(out))throw Error('O arquivo já existe. Escolha outro nome.')
  const read=file=>{try{return JSON.parse(fs.readFileSync(path.resolve(file),'utf8'))}catch{throw Error('Não foi possível ler o JSON.')}}
@@ -307,12 +346,21 @@ function command(tool,ext,build,[json,video,out,objects,depth]){
 function mapsOf(folder,info){
  try{
   const got=require('./depth.cjs').layer(path.resolve(folder))
-  if(got.frames!==info.times.length||got.width!==info.w||got.height!==info.h||!fs.existsSync(got.first))throw Error()
-  return {first:link(got.first),fps:info.fps}
+  const from=got.from||0
+  // A map of a stretch of the video starts at the time of its first frame.
+  if((got.from===undefined?got.frames!==info.times.length:from+got.frames>info.times.length)||got.width!==info.w||got.height!==info.h||!fs.existsSync(got.first))throw Error()
+  return {first:link(got.first),fps:info.fps,...from&&{start:info.times[from]}}
  }catch{console.error('A profundidade ficou de fora: a pasta está incompleta ou é de outro vídeo.')}
 }
+// MOV3D_WIREFRAME=1, set by the app: the objects also take their wireframe to After.
 const run=(...args)=>command('after','.jsx',(d,info,video,o,depth)=>{
- const data=scene(d,info,link(video),o),maps=depth&&mapsOf(depth,info)
+ const maps=depth&&mapsOf(depth,info)
+ // The depth map alone: the video, the map and a camera that stands still.
+ if(!d&&!o){
+  if(!maps)throw Error('Não há nada para exportar.')
+  o={empty:true,camera:'still',f:.9*Math.max(info.w,info.h),width:info.w,height:info.h,objects:[]}
+ }
+ const data=scene(d,info,link(video),o,process.env.MOV3D_WIREFRAME==='1')
  if(maps)data.depth=maps
  return {data,text:script(data)}
 },args)

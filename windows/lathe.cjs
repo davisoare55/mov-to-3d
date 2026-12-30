@@ -303,4 +303,158 @@ function smooth(cam,shape,list){
  })
  for(const f of list)f.p=f.q
 }
-module.exports={profile,poses,lathe,view,slices,placed}
+// ---- At the border of the picture. ----
+// A solid that is entering or leaving is still the same solid: it is carried out from the frames that show all of it,
+// its size and distance held by the motion so far, and only the part inside the picture has a say. Frames the picture
+// cannot settle are predicted, a few, and only on the way in or out.
+const FULL=.93,MOST=12,ENOUGH=.2,HELD=2
+// The same number of points around any loop, evenly spaced.
+function around(loop,n=96){
+ const at=[0]
+ for(let i=1;i<=loop.length;i++)at.push(at[i-1]+Math.hypot(loop[i%loop.length][0]-loop[i-1][0],loop[i%loop.length][1]-loop[i-1][1]))
+ const out=[]
+ for(let k=0,i=0;k<n;k++){
+  const s=k/n*at[loop.length]
+  while(at[i+1]<s)i++
+  const a=loop[i],b=loop[(i+1)%loop.length],u=(s-at[i])/(at[i+1]-at[i]||1)
+  out.push([a[0]+u*(b[0]-a[0]),a[1]+u*(b[1]-a[1])])
+ }
+ return out
+}
+const median2=v=>[0,1].map(k=>median(v.map(p=>p[k])))
+// followed: the cuts of the object. poses: {t,R,..}|null per frame, t in units of the shape. Returns the poses with
+// those at the border replaced: edge 'cut' (measured from the part seen) or 'guess' (predicted).
+function edges(cam,shape,followed,poses){
+ const size=[2*cam.cx,2*cam.cy],[W,H]=size,n=poses.length,near=.02*Math.max(W,H)
+ const drawn=p=>{const P=shape.rim(p.R,p.t).map(q=>F.project(cam,q));return shape.profile?P:M.hull(P).map(i=>P[i])}
+ const frames=followed.frames.map(f=>{
+  if(!f)return null
+  const loops=f.loops.map(l=>{const p=[];for(let i=0;i<l.length;i+=2)p.push([l[i],l[i+1]]);return p}),b=f.box
+  return {loops,size,dots:outlinePoints(loops,size),touches:f.cut||b[0]<near||b[1]<near||b[2]>W-near||b[3]>H-near}
+ })
+ // How much of the drawn solid and of the cut coincide, inside the picture.
+ const share=(f,p)=>{
+  const loop=drawn(p),all=[...loop,...f.loops.flat()],xs=all.map(q=>q[0]),ys=all.map(q=>q[1])
+  const b=[Math.max(0,Math.min(...xs)),Math.max(0,Math.min(...ys)),Math.min(W,Math.max(...xs)),Math.min(H,Math.max(...ys))],step=Math.max(1,Math.sqrt(Math.max(1,(b[2]-b[0])*(b[3]-b[1])))/60)
+  let both=0,any=0
+  for(let y=b[1]+step/2;y<b[3];y+=step)for(let x=b[0]+step/2;x<b[2];x+=step){const u=inLoops([loop],x,y),v=inLoops(f.loops,x,y);both+=u&&v;any+=u||v}
+  return both/(any||1)
+ }
+ // A turn read from the points on it is proof of its own, even at the border.
+ const anchor=frames.map((f,i)=>{const p=poses[i];if(!p||!f)return false;const within=inPicture(drawn(p),size);return (p.spin?within>=.5:!f.touches&&within>=FULL)&&share(f,p)>=LEAST})
+ if(!anchor.some(Boolean))return poses
+ // Where the object goes next, from where it was in the last two frames and how the points on it moved.
+ function predict(a,b,i){
+  const f=followed.frames[i],c=F.project(cam,a.t),keep=f?.8:1
+  let v=[0,0],z=a.t[2],R=a.R
+  if(b){
+   const d=F.project(cam,b.t)
+   v=[keep*(c[0]-d[0]),keep*(c[1]-d[1])]
+   z*=Math.exp(Math.max(-.01,Math.min(.01,.5*Math.log(a.t[2]/b.t[2]))))
+   const w=F.log(F.mm(a.R,F.transpose(b.R))),k=Math.min(.5,.06/(F.norm(w)||1))
+   R=F.square(F.mm(F.exp(w.map(x=>x*k)),a.R))
+  }
+  const before=new Map((followed.frames[a.i]?.points||[]).map(p=>[p[0],p]))
+  const moved=(f?.points||[]).flatMap(p=>{const q=before.get(p[0]);return q?[[p[1]-q[1],p[2]-q[2]]]:[]})
+  if(moved.length>=8){const m=median2(moved);v=b?[(v[0]+m[0])/2,(v[1]+m[1])/2]:m}
+  return {R,t:F.times(F.ray(cam,c[0]+v[0],c[1]+v[1]),z),speed:Math.hypot(...v)}
+ }
+ // The part seen against the drawn solid, with everything held to the prediction by how far it may stray.
+ function fit(f,pred){
+  const c=F.project(cam,pred.t),wide=cam.f*shape.size[0]/pred.t[2],scale=Math.max(2,.03*wide),loose=[6+.6*pred.speed,6+.6*pred.speed,.012,.035,.035,.07]
+  const at=x=>({R:F.mm(F.exp(x.slice(3)),pred.R),t:F.times(F.ray(cam,c[0]+x[0],c[1]+x[1]),pred.t[2]*Math.exp(x[2]))})
+  const res=x=>{
+   const loop=drawn(at(x)),ring=around(loop),out=[],each=.7*f.dots.length/ring.length
+   for(const [u,v] of f.dots)out.push([toLine(u,v,loop),inLoops([loop],u,v)?.4:1])
+   for(const q of ring){
+    if(q[0]<=5||q[1]<=5||q[0]>=W-5||q[1]>=H-5){out.push([0,0]);continue}
+    let d=1e18
+    for(const l of f.loops)d=Math.min(d,toLine(q[0],q[1],l))
+    out.push([d,each*(inLoops(f.loops,q[0],q[1])?.5:1)])
+   }
+   return out.map(([d,k])=>Math.sqrt(k*Math.log1p((d/scale)**2))*scale).concat(x.map((v,k)=>v/loose[k]*scale*HELD))
+  }
+  const step=[.7,.7,.004,.008,.008,.008]
+  const run=start=>{
+   let x=start,r=res(x),best=cost(r),lambda=1e-2
+   for(let it=0;it<14;it++){
+    const J=step.map((h,k)=>{const q=x.slice();q[k]+=h;return res(q).map((v,i)=>(v-r[i])/h)})
+    const A=J.map((a,i)=>J.map((b,j)=>a.reduce((s,v,n)=>s+v*b[n],0)*(i===j?1+lambda:1)+(i===j?1e-9:0))),g=J.map(a=>-a.reduce((s,v,n)=>s+v*r[n],0))
+    const d=solve(A,g),q=x.map((v,k)=>v+d[k]),s=res(q),now=cost(s)
+    if(now<best){const small=best-now<1e-3*best;x=q;r=s;best=now;lambda*=.3;if(small)break}else lambda*=10
+   }
+   return {x,cost:best}
+  }
+  // Also from where the sides of the cut that are not the border say it is.
+  const span=(loops,k)=>{const v=loops.flat().map(p=>p[k]);return [Math.max(0,Math.min(...v)),Math.min(size[k],Math.max(...v))]}
+  const loop0=drawn(pred)
+  const slide=[0,1].map(k=>{
+   const a=span(f.loops,k),b=span([loop0],k),low=a[0]>near,high=a[1]<size[k]-near
+   return low&&high?(a[0]+a[1]-b[0]-b[1])/2:low?a[0]-b[0]:high?a[1]-b[1]:0
+  })
+  let top=run([0,0,0,0,0,0])
+  const other=run([slide[0],slide[1],0,0,0,0])
+  if(other.cost<top.cost)top=other
+  const p=at(top.x),loop=drawn(p)
+  return {t:p.t,R:p.R,iou:share(f,p),error:f.dots.length?median(f.dots.map(([u,v])=>toLine(u,v,loop))):0}
+ }
+ const pass=dir=>{
+  const out=Array(n)
+  let last,before,guesses=0,seen=1,carried=0
+  for(let k=0;k<n;k++){
+   const i=dir>0?k:n-1-k,f=frames[i]
+   if(anchor[i]){
+    const other=poses[i-dir]
+    before=last&&last.i===i-dir?last:other&&{...other,i:i-dir}
+    last={...poses[i],i};guesses=0;seen=1;carried=0
+    continue
+   }
+   if(!last)continue
+   const pred=predict(last,before,i)
+   // Not a matter of the border: nothing is written. A few such frames on the way out are only followed through.
+   if(f&&!f.touches&&inPicture(drawn(pred),size)>=FULL){
+    const got=++carried<=4&&f.dots.length>=20?fit(f,pred):null
+    if(got&&got.iou>=LEAST){before=last;last={...got,i}}else last=null
+    continue
+   }
+   const got=f&&f.dots.length>=6?fit(f,pred):null,now=inPicture(drawn(got||pred),size)
+   let pose
+   if(got&&got.iou>=LEAST&&now>=ENOUGH&&f.dots.length>=20){pose={...got,edge:'cut'};guesses=0}
+   else{
+    // With nothing seen at all it must be on its way out of the picture.
+    if(!f&&(now<=0||now>=.35||now>seen-.01)){last=null;continue}
+    if(++guesses>MOST){last=null;continue}
+    const p=got&&got.iou>=.4?got:pred
+    pose={t:p.t,R:p.R,iou:got?.iou||0,error:0,edge:'guess'}
+   }
+   seen=now;out[i]={...pose,spin:false};before=last;last={...pose,i}
+  }
+  return out
+ }
+ const ahead=pass(1),back=pass(-1),out=poses.slice()
+ for(let s=0;s<n;s++){
+  if(anchor[s])continue
+  let e=s
+  while(e+1<n&&!anchor[e+1])e++
+  const gone=[];for(let i=s;i<=e;i++)if(!frames[i])gone.push(i)
+  const middle=s>0&&e<n-1&&!gone.length
+  for(let i=s;i<=e;i++){
+   let a=ahead[i],b=back[i]
+   if(middle){
+    // In the middle of the video only what is measured counts, the two sides blended.
+    a=a?.edge==='cut'?a:null;b=b?.edge==='cut'?b:null
+    if(a&&b){
+     const u=(i-s+1)/(e-s+2),t=a.t.map((v,k)=>v+(b.t[k]-v)*u),R=F.mm(F.exp(F.log(F.mm(b.R,F.transpose(a.R))).map(v=>v*u)),a.R)
+     out[i]={...u<.5?a:b,t,R}
+    }else out[i]=a||b||poses[i]
+   }else{
+    const pick=a&&b?(gone.length?(i<gone[0]?a:b):a.edge===b.edge?(i-s<e-i?a:b):a.edge==='cut'?a:b):a||b
+    // At the border and out of reach, the pose of the frame alone is not to be trusted.
+    out[i]=pick||(frames[i]?.touches?null:poses[i])
+   }
+  }
+  s=e
+ }
+ return out
+}
+module.exports={profile,poses,lathe,view,slices,placed,edges,inPicture}

@@ -1,8 +1,11 @@
 // Depth map of a video: Video Depth Anything Small over windows of 32 frames, aligned into one scale, sharpened to the
 // video size with the picture as a guide, written as one 16 bit grey PNG per frame (white = near). Relative, not metric.
 // Usage: node depth.cjs video new-folder [rapida|alta]. Prints one JSON line per step, {"finished":code} at the end.
+// MOV3D_RANGE: only that stretch of the video, PNGs numbered by the real frame. A repeated frame copies the map of
+// the frame it repeats and is not shown to the network.
 // Window and alignment follow DepthAnything/Video-Depth-Anything (video_depth.py, util.py), Apache 2.0.
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib'),{spawnSync}=require('node:child_process')
+const stretch=require('./range.cjs'),{repeats}=require('./repeat.cjs')
 const home=process.env.MOV3D_AI||__dirname
 const WINDOW=32,STEP=22,BLEND=8,KEYS=[0,12,24,25,26,27,28,29,30,31]
 // Short side of the model input. Video memory grows with the pixels (MiB per pixel, measured on a RTX 3060).
@@ -234,11 +237,11 @@ function plans(w,h,quality,card,free){
 }
 const WARN={rapida:'Pouca memória na placa de vídeo: usando a qualidade rápida.',cpu:'Placa de vídeo indisponível ou sem memória: usando o processador (mais demorado).'}
 
-// What the app and the exporters get from a folder made here.
+// What the app and the exporters get from a folder made here. from: the video frame of the first PNG, of a stretch.
 function layer(dir){
  const d=JSON.parse(fs.readFileSync(path.join(dir,'depth.json'),'utf8'))
  const first=fs.readdirSync(dir).filter(f=>f.endsWith('.png')).sort((a,b)=>a.length-b.length||(a<b?-1:1))[0]
- return {first:path.resolve(dir,first).replace(/\\/g,'/'),frames:d.frames,fps:d.fps,width:d.width,height:d.height,duration:d.frames/d.fps}
+ return {first:path.resolve(dir,first).replace(/\\/g,'/'),frames:d.frames,fps:d.fps,width:d.width,height:d.height,duration:d.frames/d.fps,...d.first!==undefined&&{from:d.first}}
 }
 
 function leftovers(out){
@@ -248,10 +251,20 @@ function leftovers(out){
   try{process.kill(+f.slice(head.length),0)}catch(e){if(e.code==='ESRCH')fs.rmSync(path.join(dir,f),{recursive:true,force:true})}
  }
 }
-// deps: {info, decode(size), open(plan), card, free, say, stop}, all replaceable in tests.
+// deps: {info, decode(size), open(plan), card, free, say, stop, range}, all replaceable in tests.
 async function run(video,out,quality,deps){
- const {info,decode,open,say=()=>{},stop=()=>false}=deps
- const {w,h,fps,times}=info,total=times.length
+ const {info,open,say=()=>{},stop=()=>false,range=null}=deps
+ const {w,h,fps,times}=info
+ const [first,end]=range||[0,times.length-1],total=end-first+1
+ if(range&&!(end<times.length))throw fail('Trecho inválido: o vídeo tem '+times.length+' quadros.')
+ // Nothing after the stretch is decoded; what comes before it is only read past.
+ const decode=!range?deps.decode:async function*(size){
+  let i=0
+  for await(const rgb of deps.decode(size)){
+   if(i>=first)yield rgb
+   if(i++>=end)return
+  }
+ }
  out=path.resolve(out)
  if(fs.existsSync(out))throw fail('A pasta de saída já existe: '+out)
  fs.mkdirSync(path.dirname(out),{recursive:true})
@@ -272,9 +285,13 @@ async function run(video,out,quality,deps){
   if(quality!==list[0].quality)say({warning:WARN.rapida})
   if(!list[0].gpu)say({warning:WARN.cpu})
   // First pass: the model, all maps to disk in one scale.
-  let plan,count,cuts
+  let plan,count,cuts,same
   for(let k=0;;k++){
    plan=list[k];count=0;cuts=[]
+   // same[i]: the frame of the stretch that frame i repeats, or itself. The network sees only the latter.
+   same=[]
+   const distinct=[],own=repeats(plan.size)
+   const pictures=async function*(){for await(const rgb of decode(plan.size)){const i=same.length,j=own(rgb);same.push(j);if(j===i){distinct.push(i);yield rgb}}}
    const file=fs.openSync(low,'w')
    let net,checked=!plan.gpu
    const bad=()=>{throw fail('A placa de vídeo devolveu valores errados.')}
@@ -289,12 +306,16 @@ async function run(video,out,quality,deps){
      }
      return got
     }
-    await depths(decode(plan.size),plan.size,infer,async(map,cut)=>{
+    await depths(pictures(),plan.size,infer,async(map,cut)=>{
      check()
-     if(cut)cuts.push(count)
+     const i=distinct[count]
+     if(cut)cuts.push(first+i)
      fs.writeSync(file,Buffer.from(map.buffer,map.byteOffset,map.byteLength))
-     say({step:'depth',frame:++count,total})
+     count++
+     say({step:'depth',frame:i+1,total})
     },error=>{if(plan.gpu&&!(error<SEAM))bad()})
+    // Repeated frames at the end.
+    if(count&&distinct.at(-1)<same.length-1)say({step:'depth',frame:same.length,total})
     break
    }catch(e){
     if(e.message==='Cancelado.'||k+1>=list.length)throw e
@@ -308,28 +329,33 @@ async function run(video,out,quality,deps){
    const read=i=>fs.readSync(file,bytes,0,bytes.length,i*bytes.length)
    const stride=Math.max(1,Math.floor(count*n/2e6))|1,sample=[]
    for(let i=0;i<count;i++){read(i);for(let p=i%stride;p<n;p+=stride)sample.push(map[p])}
+   const frames=same.length
    const {min,max}=limits(Float32Array.from(sample))
    // Second pass: each map sharpened with its picture and written.
-   const name=path.basename(video,path.extname(video)),digits=Math.max(4,String(count-1).length)
+   const name=path.basename(video,path.extname(video)),digits=Math.max(4,String(first+frames-1).length)
    const small=decode(plan.size)[Symbol.asyncIterator](),busy=new Set()
-   let i=0,broken
+   let i=0,made=0,packed,broken
    try{
     for await(const rgb of decode([w,h])){
-     if(i>=count)break
+     if(i>=frames)break
      check();if(broken)throw broken
      const guide=(await small.next()).value
-     read(i)
-     for(let p=0;p<n;p++)map[p]=Math.max(0,Math.min(1,(map[p]-min)/(max-min)))
-     const to=path.join(pictures,name+'_'+String(i).padStart(digits,'0')+'.png')
-     const job=png(upsample(map,guide,plan.size,[w,h],rgb),w,h).then(b=>fs.promises.writeFile(to,b)).catch(e=>{broken=e}).finally(()=>busy.delete(job))
+     const to=path.join(pictures,name+'_'+String(first+i).padStart(digits,'0')+'.png')
+     // A repeated frame gets the very file of the frame it repeats, which is the last one made.
+     if(same[i]===i){
+      read(made++)
+      for(let p=0;p<n;p++)map[p]=Math.max(0,Math.min(1,(map[p]-min)/(max-min)))
+      packed=png(upsample(map,guide,plan.size,[w,h],rgb),w,h)
+     }
+     const job=packed.then(b=>fs.promises.writeFile(to,b)).catch(e=>{broken=e}).finally(()=>busy.delete(job))
      busy.add(job)
      if(busy.size>=4)await Promise.race(busy)
-     say({step:'write',frame:++i,total:count})
+     say({step:'write',frame:++i,total:frames})
     }
    }finally{await Promise.all(busy);await small.return?.()}
    if(broken)throw broken
-   if(i!==count)throw fail('O vídeo mudou durante a leitura.')
-   const data={version:1,width:w,height:h,fps,frames:count,near:'white',min,max,quality:plan.quality,model:plan.size,cuts}
+   if(i!==frames)throw fail('O vídeo mudou durante a leitura.')
+   const data={version:1,width:w,height:h,fps,frames,near:'white',min,max,quality:plan.quality,model:plan.size,cuts,...range&&{first}}
    fs.writeFileSync(path.join(pictures,'depth.json'),JSON.stringify(data))
    check()
    if(fs.existsSync(out))throw fail('A pasta de saída já existe: '+out)
@@ -349,11 +375,11 @@ async function main(){
  const card=require('./ai.cjs').card()
  let last=0
  await run(input,out,quality,{
-  info,card,free:card?freeMemory():null,
+  info,card,free:card?freeMemory():null,range:stretch(),
   decode:size=>decoder(input,'rgb24',size),
   open:plan=>network(file,plan.gpu),
   // One line per step, at most ten a second.
-  say:m=>{const now=Date.now();if(m.step&&m.frame<m.total&&now-last<100)return;last=now;process.stdout.write(JSON.stringify(m)+'\n')}
+  say:m=>{const now=Date.now();if(m.step&&process.env.MOV3D_RANGE)m.first=stretch()[0];if(m.step&&m.frame<m.total&&now-last<100)return;last=now;process.stdout.write(JSON.stringify(m)+'\n')}
  })
 }
 // The graphics card may, rarely, hold a finished process: the app reads this line and does not wait for it.

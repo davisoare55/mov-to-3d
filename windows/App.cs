@@ -41,12 +41,12 @@ public partial class Studio:Window {
  readonly Grid root=new Grid();
  readonly TextBlock info=Theme.Label(T.NoVideo,13,Theme.Muted),time=Theme.Label(""),following=Theme.Label(T.Following,13,Theme.Muted);
  readonly ScrollViewer start=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Focusable=false};
- readonly Grid work=new Grid();
+ readonly Grid work=new Grid(),pages=new Grid();
  readonly Screen screen=new Screen();
  readonly Timeline timeline=new Timeline();
  readonly StackPanel body=new StackPanel(),footer=new StackPanel{Margin=new Thickness(16)};
  readonly Button previous,play,next,maximize,help;
- readonly CheckBox dots=Theme.Check(T.Points);
+ readonly CheckBox dots=Theme.Check(T.Points),wireframe=Theme.Check(T.Wireframe);
  ProgressBar bar;
  TextBlock big,of,followNote;
 
@@ -60,14 +60,16 @@ public partial class Studio:Window {
   previous=Theme.Button(null,T.Previous,Theme.Previous);play=Theme.Button(null,T.Play,Theme.Play);next=Theme.Button(null,T.Next,Theme.Next);
   maximize=Theme.WindowButton(T.Maximize,Theme.Maximize);help=Theme.Button(null,T.Help,Theme.Question);
   previous.Click+=(s,e)=>Step(-1);next.Click+=(s,e)=>Step(1);play.Click+=(s,e)=>Play(!playing);
+  wireframe.IsChecked=Prefs.Wireframe;wireframe.Click+=(s,e)=>{Prefs.Wireframe=wireframe.IsChecked==true;saved=exportError=null;DrawPanel();};
   dots.Click+=(s,e)=>Refresh(true);mesh.Click+=(s,e)=>Refresh(true);skeletons.Click+=(s,e)=>Refresh(true);depthView.Click+=(s,e)=>Refresh(true);
   screen.Overlay=(g,area)=>{DrawPeople(g,area);DrawObjects(g,area);};screen.Click=ScreenClick;
   timeline.Seek=i=>{if(!Working){Play(false);SetFrame(i);}};
+  timeline.Stretch=SetRange;
   AutomationProperties.SetName(screen,T.Preview);AutomationProperties.SetName(timeline,T.Timeline);AutomationProperties.SetHelpText(timeline,T.TimelineHelp);
 
   root.RowDefinitions.Add(new RowDefinition{Height=new GridLength(49)});root.RowDefinitions.Add(new RowDefinition());
   root.Children.Add(Header());
-  Place(root,start,1,0);Place(root,Work(),1,0);
+  Place(pages,start,0,0);Place(pages,Work(),0,0);Place(root,pages,1,0);
   Content=root;
 
   PreviewKeyDown+=Keys;
@@ -111,7 +113,7 @@ public partial class Studio:Window {
  }
  ContextMenu Menu(){
   var menu=new ContextMenu();
-  Item(menu,T.HowTo,()=>Notepad("LEIA.txt"));
+  Item(menu,T.HowTo,()=>ShowManual(true));
   menu.Items.Add(new MenuItem{Header=T.Licenses,IsEnabled=false});
   var files=new[]{new[]{T.LicenseApp,"LICENSE"},new[]{T.LicenseFfmpeg,"FFmpeg-LGPL.txt"},new[]{T.LicenseNode,"Node-LICENSE"},new[]{T.LicenseOpenCv,"OpenCV-JS-LICENSE"},new[]{T.LicenseLlvm,"LLVM-MinGW.txt"}};
   foreach(var f in files){var file=f[1];Item(menu,f[0],()=>Notepad(file)).Padding=new Thickness(24,4,10,4);}
@@ -129,7 +131,7 @@ public partial class Studio:Window {
  UIElement Work(){
   work.ColumnDefinitions.Add(new ColumnDefinition());work.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(320)});
   var left=new Grid();
-  left.RowDefinitions.Add(new RowDefinition());left.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});left.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+  left.RowDefinitions.Add(new RowDefinition());left.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});left.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});left.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
   Place(left,screen,0,0);
   var controls=new DockPanel{Margin=new Thickness(16,8,16,8),MinHeight=36};
   var transport=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
@@ -145,7 +147,8 @@ public partial class Studio:Window {
   // With many parts the timeline scrolls, so the picture keeps its room.
   var lanes=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Focusable=false,Content=timeline};
   left.SizeChanged+=(s,e)=>lanes.MaxHeight=Math.Max(152,left.ActualHeight*.32);
-  Place(left,new Border{BorderBrush=Theme.Line,BorderThickness=new Thickness(0,1,0,0),Child=lanes},2,0);
+  Place(left,RangeRow(),2,0);
+  Place(left,new Border{BorderBrush=Theme.Line,BorderThickness=new Thickness(0,1,0,0),Background=Theme.Back,Child=lanes},3,0);
   Place(work,left,0,0);
   var side=new DockPanel();
   DockPanel.SetDock(footer,Dock.Bottom);side.Children.Add(footer);
@@ -168,6 +171,7 @@ public partial class Studio:Window {
   depthView.Visibility=(to==State.Result||to==State.Ready)&&depth!=null?Visibility.Visible:Visibility.Collapsed;
   bool ready=video!=null&&!Working;
   previous.IsEnabled=play.IsEnabled=next.IsEnabled=timeline.IsEnabled=ready;
+  if(video!=null)ShowRange();else rangeRow.Visibility=Visibility.Collapsed;
   Header(videoPath);
   if(to==State.Start)DrawStart();else DrawPanel();
   Refresh(true);
@@ -196,7 +200,10 @@ public partial class Studio:Window {
   inside.Children.Add(choose);drop.Children.Add(inside);page.Children.Add(drop);
   var recents=Recents.Load();
   if(recents.Count>0){
-   var head=Theme.Label(T.Recent,14,null,true);head.Margin=new Thickness(0,32,0,4);page.Children.Add(head);
+   var head=new DockPanel{Margin=new Thickness(0,28,0,0)};
+   var clear=Theme.Button(T.ClearRecent,null,null,30,false,false,12);DockPanel.SetDock(clear,Dock.Right);head.Children.Add(clear);
+   clear.Click+=(s,e)=>{if(MessageBox.Show(this,T.ClearRecentAsk,T.App,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes){Recents.Clear();startWarning=null;DrawStart();}};
+   head.Children.Add(Theme.Label(T.Recent,14,null,true));page.Children.Add(head);
    foreach(var item in recents)page.Children.Add(Row(item));
   }
   var local=Theme.Label(T.Local,13,Theme.Muted);local.TextAlignment=TextAlignment.Center;local.Margin=new Thickness(0,32,0,0);page.Children.Add(local);
@@ -205,10 +212,10 @@ public partial class Studio:Window {
  UIElement Row(Recent item){
   bool there=File.Exists(item.path);
   string name=System.IO.Path.GetFileName(item.path),detail=item.width+" × "+item.height+", "+Length(item.duration);
-  string status=!there?T.Missing:item.state=="pessoas"?T.PeopleTracked:item.state=="objetos"?T.ObjectsTracked:item.state=="completo"?T.Complete:item.state=="parte"?T.Partial:T.NotAnalyzed;
+  string status=!there?T.Missing:item.state=="pessoas"?T.PeopleTracked:item.state=="objetos"?T.ObjectsTracked:item.state=="completo"?T.Complete:item.state=="trecho"?T.CompleteRange:item.state=="parte"?T.Partial:T.NotAnalyzed;
   var row=new DockPanel();
   var icon=Theme.Icon(Theme.Film,20,Theme.Muted);icon.Margin=new Thickness(0,0,14,0);DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);
-  var state=Theme.Label(status,12,!there||item.state=="parte"?Theme.Amber:item.state=="completo"||item.state=="objetos"||item.state=="pessoas"?Theme.Accent:Theme.Muted);
+  var state=Theme.Label(status,12,!there||item.state=="parte"?Theme.Amber:item.state=="completo"||item.state=="trecho"||item.state=="objetos"||item.state=="pessoas"?Theme.Accent:Theme.Muted);
   state.Margin=new Thickness(14,0,0,0);DockPanel.SetDock(state,Dock.Right);row.Children.Add(state);
   var text=new StackPanel();
   var first=Theme.Label(name,14);first.TextWrapping=TextWrapping.NoWrap;first.TextTrimming=TextTrimming.CharacterEllipsis;
@@ -219,11 +226,10 @@ public partial class Studio:Window {
    else{startWarning=string.Format(T.MissingWarning,name,System.IO.Path.GetDirectoryName(item.path));DrawStart();}
   };
   var line=new DockPanel{Margin=new Thickness(0,8,0,0)};
-  if(!there){
-   var forget=Theme.Button(T.Forget,T.Forget+": "+name,null,56);forget.Margin=new Thickness(8,0,0,0);
-   forget.Click+=(s,e)=>{Recents.Remove(item.path);startWarning=null;DrawStart();};
-   DockPanel.SetDock(forget,Dock.Right);line.Children.Add(forget);
-  }
+  // Only the list forgets the video: the file and its tracks stay where they are.
+  var forget=Theme.Button(null,T.Forget+": "+name,Theme.Cross,56);forget.Margin=new Thickness(8,0,0,0);forget.Padding=new Thickness(14,0,14,0);forget.ToolTip=T.ForgetHint;
+  forget.Click+=(s,e)=>{Recents.Remove(item.path);startWarning=null;DrawStart();};
+  DockPanel.SetDock(forget,Dock.Right);line.Children.Add(forget);
   line.Children.Add(card);return line;
  }
 
@@ -266,41 +272,47 @@ public partial class Studio:Window {
   }else if(problem==null)section.Children.Add(Gap(Theme.Label(T.Reading,13,Theme.Muted),10));
   if(problem!=null)Section(problemTitle,Theme.Amber).Children.Add(Gap(Theme.Label(problem),10));
   if(video==null)return;
-  if(stillOffer){DrawObjectSection();DrawPeopleSection();}
-  DrawDepthSection();
-  var still=stillOffer?null:ObjectFile.Saved(videoPath).FirstOrDefault(StillFile);
-  var alone=stillOffer?null:PeopleFile.Saved(videoPath).FirstOrDefault(StillPeople);
+  // Each tool works on its own: without a tracked camera, things are measured against the picture.
+  if(problem==null)section.Children.Add(Gap(Theme.Label(T.EachAlone,12,Theme.Muted),12));
+  DrawObjectSection();DrawPeopleSection();DrawDepthSection();
+  var still=items.Count>0?null:ObjectFile.Saved(videoPath).FirstOrDefault(StillFile);
+  var alone=items.Count>0?null:PeopleFile.Saved(videoPath).FirstOrDefault(StillPeople);
   if(still!=null||alone!=null){var reopen=Theme.Button(still!=null?T.OpenObjects:T.OpenPeople,null,null,40);reopen.Margin=new Thickness(0,0,0,8);reopen.Click+=(s,e)=>OpenStill();footer.Children.Add(reopen);}
   if(existing!=null){
    var open=Theme.Button(T.OpenExisting,null,null,40);open.Click+=(s,e)=>LoadTrack(existing);footer.Children.Add(open);
    Note(string.Format(T.Existing,System.IO.Path.GetFileName(existing)));
   }
-  bool objectsFirst=stillOffer&&Pending;
-  var go=Theme.Button(T.Track,null,null,objectsFirst?40:48,!objectsFirst,false,objectsFirst?13:15);go.Margin=new Thickness(0,8,0,0);go.Click+=(s,e)=>Analyze();footer.Children.Add(go);
+  bool objectsFirst=Pending;
+  var go=Theme.Button(T.Track,null,null,objectsFirst?40:48,!objectsFirst,false,objectsFirst?13:15);go.Margin=new Thickness(0,8,0,0);go.Click+=(s,e)=>Analyze();go.IsEnabled=export==null;footer.Children.Add(go);
   if(objectsFirst)footer.Children.Add(Gap(TrackButton(),8));
+  if(depth!=null){
+   var send=Theme.Button(export!=null?T.Exporting:T.ExportDepth,null,Theme.Arrow,40,false,true);send.IsEnabled=export==null&&detector==null;
+   send.Click+=(s,e)=>ChooseScript();footer.Children.Add(Gap(send,8));DrawSaved();
+  }
  }
  void DrawCamera(){
-  int measured=track.Count;bool all=measured==video.Count;
+  // Counted against the stretch the camera was tracked with, not the one now on screen.
+  var covered=Covered(track.Range);int measured=track.Count,total=Length_(track.Range);bool all=measured==total;
   var color=all?Theme.Accent:Theme.Amber;
   var status=new StackPanel{Orientation=Orientation.Horizontal};
   if(all){var check=Theme.Icon(Theme.Mark,16,color);check.Margin=new Thickness(0,0,6,0);status.Children.Add(check);}
-  status.Children.Add(Theme.Label(all?T.Complete:T.Partial,13,color,true));
+  status.Children.Add(Theme.Label(all?(track.Range==null?T.Complete:T.CompleteRange):T.Partial,13,color,true));
   var section=Section(T.Camera,null,status);
   bool brief=items.Count>0||detector!=null||found!=null;
   string error=double.IsNaN(track.Error)?null:string.Format(T.Culture,T.Pixels,(track.Error*video.Width/track.Width).ToString("0.0",T.Culture));
   string lens=string.Format(T.LensValue,(track.F/Math.Max(track.Width,track.Height)*36).ToString("0",T.Culture),track.Measured?T.LensMeasured:T.LensAssumed);
   if(brief){
-   var summary=Theme.Label(string.Format(T.CameraBrief,measured,video.Count,error==null?"":" · "+error,lens),12,Theme.Muted);
+   var summary=Theme.Label(string.Format(T.CameraBrief,measured,total,error==null?"":" · "+error,lens),12,Theme.Muted);
    section.Children.Add(Gap(summary,6));
   }else{
-  Line(section,T.Measured,string.Format(T.MeasuredValue,measured,video.Count));
+  Line(section,T.Measured,string.Format(T.MeasuredValue,measured,total));
   if(error!=null)Line(section,T.PointError,error);
   Line(section,T.Lens,lens);
   }
   var gaps=new List<string>();
-  for(int i=0;i<video.Count;i++){
+  for(int i=covered[0];i<=covered[1];i++){
    if(track.Frames[i]!=null)continue;
-   int j=i;while(j+1<video.Count&&track.Frames[j+1]==null)j++;
+   int j=i;while(j+1<=covered[1]&&track.Frames[j+1]==null)j++;
    gaps.Add(string.Format(T.GapValue,video.Times[i].ToString("0.0",T.Culture),video.End(j).ToString("0.0",T.Culture)));i=j;
   }
   if(gaps.Count>0)Line(section,gaps.Count>1?T.Gaps:T.Gap,string.Join("\n",gaps.Take(3))+(gaps.Count>3?"\n"+string.Format(T.MoreGaps,gaps.Count-3):""),Theme.Amber);
@@ -309,7 +321,8 @@ public partial class Studio:Window {
 
  }
  void DrawResult(){
-  if(track!=null)DrawCamera();else Line(Section(T.Camera),T.Motion,T.CameraStill);
+  if(track!=null)DrawCamera();else Section(T.Camera,null,Theme.Label(T.CameraUntracked,13,Theme.Muted));
+  if(track==null&&problem!=null)Section(problemTitle,Theme.Amber).Children.Add(Gap(Theme.Label(problem),10));
   DrawObjectSection();
   DrawPeopleSection();
   DrawDepthSection();
@@ -318,14 +331,19 @@ public partial class Studio:Window {
   if(Pending)footer.Children.Add(Gap(TrackButton(),8));
   var send=Theme.Button(export!=null?T.Exporting:T.Export,null,Theme.Arrow,Pending?40:48,!Pending,true,Pending?13:15);send.Margin=new Thickness(0,8,0,0);int count=Followed.Count;
   int parts=ChosenParts.Count;
-  again.IsEnabled=export==null&&detector==null;send.IsEnabled=export==null&&(track!=null||count>0||parts>0);
-  send.Click+=(s,e)=>ChooseScript();footer.Children.Add(send);
-  footer.Children.Add(Gap(OtherExports(send.IsEnabled),6));
+  again.IsEnabled=export==null&&detector==null;send.IsEnabled=export==null&&(track!=null||count>0||parts>0||depth!=null);
+  send.Click+=(s,e)=>ChooseScript();
+  if(HasMesh)footer.Children.Add(AlsoExport());
+  footer.Children.Add(send);
+  footer.Children.Add(Gap(OtherExports(send.IsEnabled&&(track!=null||count>0||parts>0)),6));
   var caption=Caption(saved!=null?sentObjects:count,parts);
   if(parts>0)caption+=T.WithPeople;
   if(depth!=null)caption+=T.WithDepth;
   Note(caption);
   if(items.Any(i=>i.Result==null))Note(T.PendingNotExported,Theme.Amber,4);
+  DrawSaved();
+ }
+ void DrawSaved(){
   if(exportError!=null)Note(exportError,Theme.Amber);
   if(saved!=null){
    var row=new DockPanel{Margin=new Thickness(0,8,0,0)};
@@ -340,7 +358,7 @@ public partial class Studio:Window {
  }
  string Caption(int count,int parts){
   var added=count==0?"":string.Format(count==1?T.OneObject:T.ManyObjects,count);
-  if(track==null)return count==0&&parts==0?T.NothingToExport:T.StillCaption+added;
+  if(track==null)return count==0&&parts==0?(depth!=null?T.OnlyVideo:T.NothingToExport):T.StillCaption+added;
   if(count==0)return saved!=null?string.Format(T.ExportedCaption,nulls):T.ExportCaption;
   return (saved!=null?string.Format(T.ExportedNulls,nulls):T.ExportNulls)+added;
  }
@@ -382,8 +400,8 @@ public partial class Studio:Window {
   bool counted=step==1&&liveFrame>=0;
   bar.IsIndeterminate=!counted;
   if(counted){
-   int percent=Math.Min(100,(liveFrame+1)*100/video.Count);
-   bar.Value=percent;big.FontSize=32;big.Text=percent+"%";of.Text=string.Format(T.FrameOf,liveFrame+1,video.Count);
+   int done=Math.Max(1,liveFrame-rangeA+1),all=rangeB-rangeA+1,percent=Math.Min(100,done*100/all);
+   bar.Value=percent;big.FontSize=32;big.Text=percent+"%";of.Text=string.Format(T.FrameOf,Math.Min(done,all),all);
    if(followNote!=null)followNote.Text=string.Format(T.StepFollowNow,liveCount);
   }else{big.FontSize=22;big.Text=string.Format(T.StepOf,step+1,4);of.Text="";}
  }
@@ -431,9 +449,10 @@ public partial class Studio:Window {
     if((fromRecent||fit==null)&&recent!=null&&recent.json!=null&&File.Exists(recent.json))try{loaded=Track.Load(recent.json,found);fit=recent.json;}catch{}
     Ui(ticket,()=>{
      video=found;existing=fit;constant=found.Constant;
+     LoadRange();
      LoadDepth();
      if(fromRecent&&recent!=null&&(recent.state=="objetos"&&recent.objects!=null&&StillFile(recent.objects)||recent.state=="pessoas"&&recent.people!=null&&StillPeople(recent.people))){OpenStill();return;}
-     Remember(fit==null?"novo":loaded.Count==found.Count?"completo":"parte",fit);
+     Remember(fit==null?"novo":Status(loaded),fit);
      if(fromRecent&&fit!=null&&recent!=null&&recent.state!="novo"&&recent.state!="objetos"&&recent.state!="pessoas"){track=loaded;LoadObjects();LoadPeople();Go(State.Result);}else Go(State.Ready);
     });
    }catch{
@@ -446,6 +465,7 @@ public partial class Studio:Window {
   ClearObjects();generation++;Play(false);
   if(probe!=null){probe.Kill();probe=null;}
   if(cache!=null){cache.Dispose();cache=null;}
+  ShowManual(false);rangeA=rangeB=0;rangeRow.Visibility=Visibility.Collapsed;
   video=null;track=null;depth=null;depthNote=depthWarning=null;depthShown=-1;depthView.IsChecked=false;people=null;peopleNote=peopleWarning=null;existing=problem=previewProblem=saved=exportError=null;warned=false;frame=0;shown=-2;liveFrame=-1;livePoints=null;
   screen.Show(null,null,0,0,null);time.Text="";
  }
@@ -464,17 +484,19 @@ public partial class Studio:Window {
  }
  // Objects and people tracked with a camera that stands still: there is no camera file.
  void OpenStill(){
-  track=null;stillOffer=false;saved=exportError=problem=null;items.Clear();removed.Clear();nextId=1;
+  track=null;saved=exportError=problem=null;items.Clear();removed.Clear();nextId=1;
   LoadObjects();LoadPeople();
   if(objects==null&&people==null){problemTitle=T.ErrorTitle;problem=T.BadObjects;Go(State.Ready);return;}
   Remember(objects==null?"pessoas":"objetos",null);
   Go(State.Result);
  }
+ // "completo" and "trecho" mean that everything asked for was measured.
+ string Status(Track t){return t.Count<Length_(t.Range)?"parte":t.Range==null?"completo":"trecho";}
  void LoadTrack(string file){
   try{
-   track=Track.Load(file,video);existing=file;saved=exportError=problem=null;stillOffer=false;found=null;objectNote=null;
+   track=Track.Load(file,video);existing=file;saved=exportError=problem=null;found=null;objectNote=null;
    LoadObjects();LoadPeople();
-   Remember(track.Count==video.Count?"completo":"parte",file);
+   Remember(Status(track),file);
    Go(State.Result);
   }catch(Exception){problemTitle=T.ErrorTitle;problem=T.BadTrack;Go(State.Ready);}
  }
@@ -492,11 +514,12 @@ public partial class Studio:Window {
    if(!Files.Writable(part)){problemTitle=T.FailedTitle;problem=T.SaveCanceled;Go(State.Ready);return;}
   }
   Child child;
-  try{child=Child.Start("node.exe","video.cjs "+Child.Quote(videoPath),"MOV3D_OUTPUT",part,"MOV3D_PROGRESS","1");}
+  relative=false;
+  try{child=Child.Start("node.exe","video.cjs "+Child.Quote(videoPath),new[]{"MOV3D_OUTPUT",part,"MOV3D_PROGRESS","1"}.Concat(RangeEnv()).ToArray());}
   catch(Exception e){problemTitle=T.ErrorTitle;problem=e.Message;Go(State.Ready);return;}
   analysis=child;partial=part;
   int ticket=generation;
-  step=0;liveFrame=-1;liveCount=0;livePoints=null;problem=saved=exportError=null;stillOffer=false;
+  step=0;liveFrame=-1;liveCount=0;livePoints=null;problem=saved=exportError=null;
   Go(State.Analyzing);SetFrame(0);
   Task.Run(()=>{
    int code=-1;
@@ -515,7 +538,7 @@ public partial class Studio:Window {
   var stage=(string)d["stage"];
   int to=stage=="follow"?1:stage=="lens"?2:stage=="build"?3:0;
   if(Json.Get(d,"width")!=null){liveWidth=(int)Json.Number(d["width"]);liveHeight=(int)Json.Number(d["height"]);}
-  if(to==1){liveFrame=(int)Json.Number(d["frame"]);liveCount=(int)Json.Number(d["n"]);livePoints=Json.Numbers(d["points"]);}
+  if(to==1){liveFrame=At((int)Json.Number(d["frame"]));liveCount=(int)Json.Number(d["n"]);livePoints=Json.Numbers(d["points"]);}
   if(to!=step){step=to;DrawSteps();}
   ShowProgress();
   if(to==1)SetFrame(Math.Min(liveFrame,video.Count-1));
@@ -533,15 +556,16 @@ public partial class Studio:Window {
    }catch(Exception e){message=e.Message;}
   }
   Delete(part);
-  SetFrame(0);
+  SetFrame(rangeA);
   if(canceled||message!=null){
    // Back to ready. An earlier track of this video is still offered there.
    problemTitle=T.FailedTitle;problem=message;
-   if(track!=null){existing=track.File;track=null;}
+   // What was measured with that camera goes with it; what was measured without one stays.
+   if(track!=null){existing=track.File;track=null;foreach(var i in items)i.Forget(0);objects=null;people=null;}
    // A camera that stands still or gets lost gives no depth, but objects can still be followed against the frame.
-   if(!canceled&&(code==4||code==5||code==6)){if(code!=5)problem+=" "+T.ObjectsAnyway;stillOffer=true;foreach(var i in items)i.Forget(0);objects=null;LoadPeople();}
-   Go(State.Ready);
-  }else LoadTrack(target);
+   if(!canceled&&(code==4||code==5||code==6))problem+=" "+T.ObjectsAnyway;
+   Go(Measured?State.Result:State.Ready);
+  }else{LoadTrack(target);SetFrame(rangeA);}
  }
  static void Delete(string file){try{if(File.Exists(file))File.Delete(file);}catch{}}
 
@@ -560,8 +584,8 @@ public partial class Studio:Window {
   row.Children.Add(grid);return row;
  }
  void ChooseScript(string kind=".jsx"){
-  if(Busy||(track==null&&objects==null&&people==null))return;
-  var source=track!=null?track.File:objects!=null?objects.File:people.File;
+  if(Busy||(!Measured&&depth==null))return;
+  var source=track!=null?track.File:objects!=null?objects.File:people!=null?people.File:videoPath;
   // Next to the video, unless its folder takes no files: then next to the track.
   var folder=System.IO.Path.GetDirectoryName(videoPath);
   if(!Files.Writable(System.IO.Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp")))folder=System.IO.Path.GetDirectoryName(source);
@@ -571,7 +595,7 @@ public partial class Studio:Window {
  }
  public void Export(string file){
   var parts=ChosenParts;
-  if(Busy||(track==null&&(objects==null||Followed.Count==0)&&parts.Count==0))return;
+  if(Busy||(track==null&&(objects==null||Followed.Count==0)&&parts.Count==0&&depth==null))return;
   SaveNames();if(detector!=null){detector.Kill();detector=null;}
   saved=null;exportError=null;
   if(File.Exists(file)){exportError=T.ScriptExists;DrawPanel();return;}
@@ -597,7 +621,7 @@ public partial class Studio:Window {
    }
    // Only After takes the depth map.
    if(ext==".jsx"&&depth!=null)args+=(list==null?" -":"")+" "+Child.Quote(depth.Folder);
-   child=export=Child.Start("node.exe",args);
+   child=export=Child.Start("node.exe",args,ext==".jsx"&&HasMesh&&wireframe.IsChecked==true?new[]{"MOV3D_WIREFRAME","1"}:new string[0]);
   }catch(Exception e){if(only!=null)Delete(only);exportError=e.Message;DrawPanel();return;}
   int ticket=generation;
   DrawPanel();
@@ -618,6 +642,21 @@ public partial class Studio:Window {
   });
  }
 
+ // Something to show and export besides the depth map.
+ bool Measured{get{return track!=null||objects!=null||people!=null;}}
+
+ // ---- also export ----
+ bool HasMesh{get{return objects!=null&&Followed.Any(i=>i.Result.Shape!="other"&&i.Result.Frames.Any(f=>f!=null&&f.R!=null));}}
+ FrameworkElement AlsoExport(){
+  var old=wireframe.Parent as Panel;if(old!=null)old.Children.Remove(wireframe);
+  var box=new StackPanel{Margin=new Thickness(0,6,0,0)};
+  var row=new StackPanel{Orientation=Orientation.Horizontal};
+  var label=Theme.Label(T.AlsoExport,12,Theme.Muted);label.Margin=new Thickness(0,0,10,0);row.Children.Add(label);
+  wireframe.MinHeight=28;wireframe.ToolTip=T.WireframeHint;wireframe.IsEnabled=export==null;row.Children.Add(wireframe);box.Children.Add(row);
+  if(wireframe.IsChecked==true)box.Children.Add(Theme.Label(T.WireframeWhere,11,Theme.Muted));
+  return box;
+ }
+
  // ---- preview ----
  void Step(int by){if(video!=null&&!Working){Play(false);SetFrame(frame+by);}}
  void SetFrame(int i){
@@ -626,7 +665,7 @@ public partial class Studio:Window {
  }
  // force: the frame, the points or the state changed. Otherwise only new cached frames matter.
  void Refresh(bool force){
-  timeline.Show(video,Filled(),frame,Lanes());
+  timeline.Show(video,Filled(),frame,Lanes(),rangeA,rangeB);
   if(video!=null){
    time.Inlines.Clear();
    time.Inlines.Add(new System.Windows.Documents.Run(video.Stamp(frame,constant)));
@@ -645,11 +684,9 @@ public partial class Studio:Window {
  }
  bool[] Filled(){
   if(video==null)return null;
-  if(state==State.Result&&track!=null)return Array.ConvertAll(track.Frames,p=>p!=null);
-  // A camera that stands still counts for the whole video.
-  if(state==State.Job)return track!=null?Array.ConvertAll(track.Frames,p=>p!=null):Enumerable.Repeat(true,video.Count).ToArray();
-  if(state==State.Result||state==State.Tracking)return Enumerable.Repeat(true,video.Count).ToArray();
-  if(state==State.Analyzing){var r=new bool[video.Count];for(int i=0;i<r.Length;i++)r[i]=step>1||i<=liveFrame;return r;}
+  // Without a tracked camera its lane stays empty.
+  if(state==State.Result||state==State.Tracking||state==State.Job)return track==null?null:Array.ConvertAll(track.Frames,p=>p!=null);
+  if(state==State.Analyzing){var r=new bool[video.Count];for(int i=rangeA;i<=rangeB&&i<r.Length;i++)r[i]=step>1||i<=liveFrame;return r;}
   return null;
  }
  void Play(bool on){
@@ -674,6 +711,9 @@ public partial class Studio:Window {
  }
  void Keys(object sender,KeyEventArgs e){
   if(e.Key==Key.Tab)keyboard=true;
+  if(e.Key==Key.F1){if(!e.IsRepeat)ShowManual(!ManualOpen);e.Handled=true;return;}
+  // The manual keeps the keys to itself.
+  if(ManualOpen){if(e.Key==Key.Escape){ShowManual(false);e.Handled=true;}return;}
   if(e.Key==Key.Escape&&picking){Pick(false);e.Handled=true;return;}
   if(Keyboard.FocusedElement is TextBox)return;
   if(video==null||Working||state==State.Start||(Keyboard.Modifiers&(ModifierKeys.Control|ModifierKeys.Alt))!=0)return;
@@ -683,7 +723,9 @@ public partial class Studio:Window {
    if(keyboard&&Keyboard.FocusedElement is ButtonBase)return;
    // A key held down repeats: that would pause and play again.
    if(!e.IsRepeat)Play(!playing);
-  }else if(e.Key==Key.Left)Step(-big);
+  }else if(e.Key==Key.I)Mark(true);
+  else if(e.Key==Key.O)Mark(false);
+  else if(e.Key==Key.Left)Step(-big);
   else if(e.Key==Key.Right)Step(big);
   else if(e.Key==Key.Home)Step(-video.Count);
   else if(e.Key==Key.End)Step(video.Count);

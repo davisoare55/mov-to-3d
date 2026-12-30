@@ -74,6 +74,36 @@ test('limits ignore outliers; the model size keeps the shape, portrait or landsc
 
 const info=n=>({w:36,h:64,fps:30000/1001,times:Array(n).fill(0)})
 const decoder=levels=>s=>film(levels,s)
+
+test('a chosen stretch: only its frames are read on, numbered as in the video',async()=>{
+ const dir=place(),out=path.join(dir,'take'),net=network(),said=[]
+ let asked=0
+ const decode=s=>(async function*(){for await(const f of film(ramp(60),s)){asked++;yield f}})()
+ try{
+  const d=await D.run('take.mp4',out,'rapida',{info:info(60),decode,open:async()=>net,card:false,range:[10,29],say:m=>said.push(m)})
+  assert.deepEqual([d.first,d.frames],[10,20])
+  const files=fs.readdirSync(out).filter(f=>f.endsWith('.png'))
+  assert.deepEqual([files.length,files[0],files.at(-1)],[20,'take_0010.png','take_0029.png'])
+  assert.equal(asked,3*30)
+  assert.ok(net.inputs.every(w=>w.every(v=>v>=30&&v<=49)))
+  assert.ok(said.filter(m=>m.step).every(m=>m.total===20&&m.frame<=20))
+  assert.equal(D.layer(out).from,10)
+  await assert.rejects(D.run('take.mp4',path.join(dir,'b'),'rapida',{info:info(20),decode,open:async()=>net,card:false,range:[10,20]}),/Trecho inválido/)
+ }finally{fs.rmSync(dir,{recursive:true})}
+})
+
+test('a repeated frame gets the very map of the frame it repeats and the network does not see it',async()=>{
+ const dir=place(),out=path.join(dir,'take'),net=network(),levels=ramp(20).flatMap(v=>[v*2,v*2])
+ try{
+  const d=await D.run('take.mp4',out,'rapida',{info:info(40),decode:decoder(levels),open:async()=>net,card:false})
+  assert.equal(d.frames,40);assert.equal(d.first,undefined)
+  const png=i=>fs.readFileSync(path.join(out,'take_'+String(i).padStart(4,'0')+'.png'))
+  for(let i=0;i<40;i+=2)assert.ok(png(i).equals(png(i+1)))
+  assert.ok(!png(1).equals(png(2)))
+  // Twenty distinct pictures in one window of 32: each shown once, the last one filling the rest.
+  assert.deepEqual([...new Set(net.inputs[0])],ramp(20).map(v=>v*2))
+ }finally{fs.rmSync(dir,{recursive:true})}
+})
 const place=()=>fs.mkdtempSync(path.join(os.tmpdir(),'depth-test-'))
 
 test('a portrait video becomes one PNG per frame, white near; nothing else is left',async()=>{

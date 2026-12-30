@@ -114,7 +114,8 @@ async function apart(input,size,args=[__filename,input,...size],patience=180000)
  }}
 }
 async function answer(input,size){
- const decode=require('./decoder.cjs')
+ // The chosen stretch comes from the environment: nothing outside it is looked at.
+ const range=require('./range.cjs')(),whole=require('./decoder.cjs'),decode=(...a)=>whole(...a,range)
  const send=data=>new Promise((ok,no)=>process.stdout.write(data,e=>e?no(e):ok()))
  const found=await people(input,size,decode)
  await send(Uint8Array.of(found?1:0))

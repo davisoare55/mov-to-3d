@@ -1,6 +1,7 @@
 // node follow.cjs <video> <camera.json|-> <request.json> <result.json>   Follows objects through the whole video.
 const fs=require('node:fs'),path=require('node:path')
 const F=require('./fit.cjs'),M=require('./mask.cjs'),open=require('./frames.cjs'),ai=require('./ai.cjs'),track=require('./track.cjs'),solid=require('./solid.cjs'),recover=require('./recover.cjs'),lathe=require('./lathe.cjs')
+const range=require('./range.cjs')
 const round=(v,k=1e5)=>Math.round(v*k)/k
 const median=v=>v.sort((a,b)=>a-b)[v.length>>1]
 // Least IoU of the drawn solid and the cut (their hulls) for the mesh to be shown.
@@ -48,8 +49,11 @@ async function main(){
  const input=path.resolve(video),request=JSON.parse(fs.readFileSync(requestFile,'utf8').replace(/^﻿/,''))
  const camera=cameraFile==='-'?null:JSON.parse(fs.readFileSync(cameraFile,'utf8').replace(/^﻿/,''))
  if(!request.objects?.length)throw Error('Nenhum objeto no pedido.')
- const src=open(input),{size}=src,[W,H]=size
+ const stretch=range(),full=open(input),{size}=full,[W,H]=size
  const total=camera?camera.frames.length:open.count(input)
+ const [from,to]=stretch?[stretch[0],Math.min(stretch[1],total-1)]:[0,total-1]
+ if(from>=to)throw Error('Trecho fora do vídeo.')
+ for(const w of request.objects)if(stretch&&!((w.frame|0)>=from&&(w.frame|0)<=to))throw Error('O quadro escolhido de "'+w.name+'" está fora do trecho.')
  // Lens in video pixels: the camera's, scaled, or the same assumption the camera tracking makes.
  const f=camera?camera.f*W/camera.width:.9*Math.max(W,H),cam={f,cx:W/2,cy:H/2}
  const grid=camera?[camera.width,camera.height]:require('./decoder.cjs').grid(W,H)
@@ -57,11 +61,17 @@ async function main(){
  const sam=ai.sam(),engine=ai.video(),card=ai.card(),objects=[],of=request.objects.length
  // Without the graphics card each frame takes seconds: on long work the model sees one frame in a few.
  const look=card?1:Math.max(1,Math.min(4,Math.ceil(total*of/150)))
- const say=(object,step,frame)=>process.stdout.write(JSON.stringify({object,of,step,frame,total,...!card&&{slow:true}})+'\n')
+ const length=to-from+1,say=(object,step,frame)=>process.stdout.write(JSON.stringify({object,of,step,frame,total:length,...!card&&{slow:true}})+'\n')
  try{
-  // All objects are followed together (object 0), so each frame is read by the model only once.
-  const all=await track(cv,src,engine,request.objects,total,(k,i)=>say(0,'follow',i),look)
-  for(const [k,wanted] of request.objects.entries()){
+  // Everything works on the pictures of the stretch, each once; the results go back to the frames of the video.
+  const src=await open.distinct(full,total,[from,to]),count=src.real.length
+  const scene=camera&&{...camera,frames:src.real.map(i=>camera.frames[i])}
+  const chosen=request.objects.map(w=>({...w,frame:src.of[Math.max(from,Math.min(to,w.frame|0))]}))
+  // All objects are followed together (object 0), so each frame is read by the model only once. A repeated frame is
+  // reported along with its picture.
+  const seenAt=Array.from({length:count},()=>[]);src.of.forEach((k,i)=>{if(k>=0)seenAt[k].push(i-from)})
+  const all=await track(cv,src,engine,chosen,count,(k,i)=>seenAt[i].forEach(f=>say(0,'follow',f)),look)
+  for(const [k,wanted] of chosen.entries()){
    const followed=all[k]
    if(!followed){console.error('Não consegui recortar: '+wanted.name);continue}
    const kind=['cylinder','ball','box'].includes(wanted.shape)?wanted.shape:'other'
@@ -71,28 +81,32 @@ async function main(){
    const outline=f=>polygon(solid.loopsOf(f)[0])
    let entry=null
    if(kind!=='other'){
-    const step=i=>say(k+1,'shape',i)
+    const step=i=>say(k+1,'shape',Math.max(0,Math.min(length-1,Math.round((i+1)*length/count)-1)))
     let got=null
     if(kind==='cylinder'){
      // A profile that is not straight (bottle, glass) has its own solid.
      const found=lathe.profile(followed.frames.map(f=>f&&{loops:solid.loopsOf(f),cut:f.cut}))
      if(found.shape){
-      const poses=lathe.poses(cam,followed.frames.map(f=>f&&{loops:solid.loopsOf(f)}),found,size,i=>step(Math.round(i*total/found.views.length)-1))
+      const poses=lathe.poses(cam,followed.frames.map(f=>f&&{loops:solid.loopsOf(f)}),found,size,i=>step(Math.round(i*count/found.views.length)-1))
       // It is only kept when it explains the cuts well; a hand can carve a profile that the object does not have.
       const fits=poses.filter(Boolean).map(p=>p.iou)
       if(fits.length&&median(fits)>=.85)got={shape:found.shape,profile:found.shape.profile,rotation:'axis',frames:poses.map(p=>p&&{...p,spin:false})}
      }
     }
     got||=await measure(cv,src,sam,cam,kind,wanted.name,followed,step)
-    if(got)entry=body(cam,camera,wanted,kind,got,followed,{frameBox,outline,scale:grid[0]/W})
+    if(got){
+     // Entering and leaving: the solid is carried out from the frames that show all of it.
+     got={...got,frames:lathe.edges(cam,got.shape,followed,got.frames)}
+     entry=body(cam,scene,wanted,kind,got,followed,{frameBox,outline,scale:grid[0]/W})
+    }
    }
-   entry||=flat(cam,camera,wanted,followed,size,f=>frameBox(f.box),outline)
-   if(entry)objects.push(entry);else console.error('Sem medida confiável: '+wanted.name)
+   entry||=flat(cam,scene,wanted,followed,size,f=>frameBox(f.box),outline)
+   if(entry)objects.push({...entry,frames:open.spread(entry.frames,src.of)});else console.error('Sem medida confiável: '+wanted.name)
   }
- }finally{await src.close()}
+ }finally{await full.close()}
  if(!objects.length){console.error('Nenhum objeto pôde ser seguido.');process.exitCode=7;return}
  const cameraF=camera?camera.f:.9*Math.max(...grid)
- fs.writeFileSync(out,JSON.stringify({version:1,width:grid[0],height:grid[1],f:cameraF,focal:camera?camera.focal:'presumida',camera:camera?'tracked':'still',objects}),{flag:'wx'})
+ fs.writeFileSync(out,JSON.stringify({version:1,width:grid[0],height:grid[1],f:cameraF,focal:camera?camera.focal:'presumida',camera:camera?'tracked':'still',...stretch&&{range:[from,to]},objects}),{flag:'wx'})
 }
 // Whether the solid drawn at this pose lands on the cut: a mesh off its object is worse than none.
 function covers(cam,shape,pose,f){
@@ -117,23 +131,56 @@ function jumps(axes){
  })
  return off.map((d,i)=>d>10&&d>3*median(off.slice(Math.max(0,i-15),i+16).filter(v=>v!==null)))
 }
+// Where the middle of the whole object is on screen, for a cut that no solid explains: from the frames around it
+// that are known (refs: {i, box of the cut, at: where the middle was}). A side of the cut on the border of the picture
+// says nothing, so the place is taken from the side that is seen and the size of before.
+function middle(refs,i,box,[W,H]){
+ const near=.015*Math.max(W,H),size=[W,H]
+ const before=refs.filter(r=>r.i<i).at(-1),after=refs.find(r=>r.i>i),list=[before,after].filter(Boolean),cut=box[0]<=near||box[1]<=near||box[2]>=size[0]-near||box[3]>=size[1]-near
+ // An outline with all of it in sight: the offset of its neighbours only holds when they are close on both sides.
+ if(!list.length||!cut&&!(before&&after&&after.i-before.i<=13))return [(box[0]+box[2])/2,(box[1]+box[3])/2]
+ const from=r=>[0,1].map(k=>{
+  const low=box[k]<=near,high=box[k+2]>=size[k]-near,was=r.box[k+2]-r.box[k]
+  if(low&&!high)return box[k+2]-(r.box[k+2]-r.at[k])
+  if(high&&!low)return box[k]+(r.at[k]-r.box[k])
+  return (box[k]+box[k+2])/2+(r.at[k]-(r.box[k]+r.box[k+2])/2)*(low?1:(box[k+2]-box[k])/(was||1))
+ })
+ if(list.length<2)return from(list[0])
+ const u=(i-before.i)/(after.i-before.i),a=from(before),b=from(after)
+ return [a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u]
+}
+const touches=(b,[W,H])=>{const near=.015*Math.max(W,H);return b[0]<=near||b[1]<=near||b[2]>=W-near||b[3]>=H-near}
+// The part of the drawn solid inside the picture, for a frame where nothing of it was seen.
+function drawnBox(cam,shape,pose,[W,H]){
+ const P=shape.rim(pose.R,pose.t).map(p=>F.project(cam,p)),x=P.map(p=>p[0]),y=P.map(p=>p[1]),within=(v,most)=>Math.max(0,Math.min(most,v))
+ return [within(Math.min(...x),W),within(Math.min(...y),H),within(Math.max(...x),W),within(Math.max(...y),H)]
+}
 // The entry of a solid. Every frame with a mask is measured: with the solid where it covers the cut, else as an
 // outline alone (R null), at the distance its apparent size gives. null when almost no frame takes the solid.
+// Frames at the border come marked (edge): measured from the part seen, or predicted (guess).
 function body(cam,camera,wanted,kind,got,followed,{frameBox,outline,scale}){
- const poses=followed.frames.map((f,i)=>f&&got.frames[i]&&covers(cam,got.shape,got.frames[i],f)?got.frames[i]:null),masked=followed.frames.filter(Boolean).length
- if(kind==='cylinder')jumps(poses.map(p=>p&&[p.R[1],p.R[4],p.R[7]])).forEach((bad,i)=>{if(bad)poses[i]=null})
- const held=poses.map((p,i)=>p?i:-1).filter(i=>i>=0)
+ const poses=followed.frames.map((f,i)=>{const p=got.frames[i];return p&&(p.edge||f&&covers(cam,got.shape,p,f))?p:null}),masked=followed.frames.filter(Boolean).length
+ const sure=p=>p&&p.edge!=='guess'
+ if(kind==='cylinder')jumps(poses.map(p=>sure(p)?[p.R[1],p.R[4],p.R[7]]:null)).forEach((bad,i)=>{if(bad)poses[i]=null})
+ const held=poses.map((p,i)=>sure(p)&&followed.frames[i]?i:-1).filter(i=>i>=0)
  if(!held.length||held.length<.25*masked)return null
- const measured=held.map(i=>({i,t:poses[i].t}))
+ // The scale comes from the frames that show the object, when there are enough of them.
+ const own=held.filter(i=>!poses[i].edge),measured=(own.length>=12?own:held).map(i=>({i,t:poses[i].t}))
  const still=camera&&standing(measured,camera),unit=still||depth(camera)/median(measured.map(p=>p.t[2]))
+ const size=[2*cam.cx,2*cam.cy],whole=held.filter(i=>!poses[i].edge&&!touches(followed.frames[i].box,size))
+ const refs=(whole.length?whole:held).map(i=>({i,box:followed.frames[i].box,at:F.project(cam,poses[i].t)}))
  const frames=followed.frames.map((f,i)=>{
-  if(!f)return null
-  const p=poses[i],common={box:frameBox(f.box),outline:outline(f),...f.cut&&{cut:true}}
-  if(p)return {t:p.t.map(v=>round(v*unit)),R:got.rotation==='none'&&kind!=='ball'?null:p.R.map(v=>round(v,1e6)),spin:p.spin,...common,error:round(p.error*scale,100)}
-  const j=held.reduce((a,b)=>Math.abs(b-i)<Math.abs(a-i)?b:a),ref=followed.frames[j]
-  // Cut by the border the size on screen says nothing.
-  const Z=poses[j].t[2]*unit*(f.cut||ref.cut?1:Math.max(.5,Math.min(2,Math.sqrt(ref.area/f.area))))
-  return {t:F.times(F.ray(cam,(f.box[0]+f.box[2])/2,(f.box[1]+f.box[3])/2),Z).map(v=>round(v)),R:null,spin:false,...common,error:0}
+  const p=poses[i]
+  if(!f&&!p)return null
+  const common=f?{box:frameBox(f.box),outline:outline(f),...(f.cut||p?.edge)&&{cut:true}}:{box:frameBox(drawnBox(cam,got.shape,p,size)),outline:[],cut:true}
+  if(p)return {t:p.t.map(v=>round(v*unit)),R:got.rotation==='none'&&kind!=='ball'?null:p.R.map(v=>round(v,1e6)),spin:p.spin,...common,...p.edge==='guess'&&{guess:true},error:round(p.error*scale,100)}
+  // An outline alone still tells of the same point of the object: its middle, not that of the part seen.
+  const before=held.filter(j=>j<i).at(-1),after=held.find(j=>j>i),j=before===undefined?after:after===undefined?before:i-before<=after-i?before:after,ref=followed.frames[j]
+  const depthAt=k=>poses[k].t[2]*unit
+  // Cut by the border the size on screen says nothing. Between two measured frames close by, the distance moves evenly.
+  const Z=before!==undefined&&after!==undefined&&after-before<=13?depthAt(before)+(depthAt(after)-depthAt(before))*(i-before)/(after-before)
+   :depthAt(j)*(touches(f.box,size)||touches(ref.box,size)?1:Math.max(.5,Math.min(2,Math.sqrt(ref.area/f.area))))
+  return {t:F.times(F.ray(cam,...middle(refs,i,f.box,size)),Z).map(v=>round(v)),R:null,spin:false,...common,error:0}
  })
  return {id:wanted.id,name:wanted.name,shape:kind,size:got.shape.size.map(v=>round(v*unit)),...got.profile&&{profile:got.profile.map(p=>p.map(v=>round(v)))},distance:still?'measured':'estimated',rotation:got.rotation,frames}
 }
@@ -163,11 +210,14 @@ function flat(cam,camera,wanted,followed,size,frameBox,outline){
  const seen=followed.frames.map((f,i)=>f&&{i,f,c:[(f.box[0]+f.box[2])/2,(f.box[1]+f.box[3])/2]}).filter(Boolean)
  if(!seen.length)return null
  const z=depth(camera),wide=median(seen.map(s=>s.f.box[2]-s.f.box[0])),tall=median(seen.map(s=>s.f.box[3]-s.f.box[1]))
- const frames=followed.frames.map(()=>null)
- for(const {i,f,c} of seen)frames[i]={t:F.times(F.ray(cam,...c),z).map(v=>round(v)),R:null,spin:false,box:frameBox(f),outline:outline(f),error:0}
+ const frames=followed.frames.map(()=>null),pixels=[2*cam.cx,2*cam.cy],refs=seen.filter(s=>!touches(s.f.box,pixels)).map(s=>({i:s.i,box:s.f.box,at:s.c}))
+ for(const {i,f,c} of seen){
+  const at=touches(f.box,pixels)?middle(refs,i,f.box,pixels):c
+  frames[i]={t:F.times(F.ray(cam,...at),z).map(v=>round(v)),R:null,spin:false,box:frameBox(f),outline:outline(f),error:0}
+ }
  return {id:wanted.id,name:wanted.name,shape:'other',size:[round(wide*z/cam.f),round(tall*z/cam.f)],distance:'estimated',rotation:'none',frames}
 }
 // The graphics card may, rarely, hold a finished process: the app reads this line and does not wait for it.
 if(require.main===module)main().catch(e=>{console.error(e.message||String(e));process.exitCode=1})
  .then(()=>process.stdout.write(JSON.stringify({finished:process.exitCode||0})+'\n'))
-module.exports={standing,depth,gauss,measure,body,covers,jumps}
+module.exports={standing,depth,gauss,measure,body,covers,jumps,middle,flat}

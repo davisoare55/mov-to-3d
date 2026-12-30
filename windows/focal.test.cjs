@@ -39,3 +39,10 @@ test('the step points to the minimum of a parabola and is limited',()=>{
  assert.equal(downhill(9,4,1),2)
  assert.equal(downhill(1,4,9),-2)
 })
+test('the second look keeps the usual focal length unless another one measures clearly more',async()=>{
+ const {again,choose}=require('./lens.js'),frames=n=>Array.from({length:100},(_,i)=>i<n?{}:null)
+ const run=(counts,sure)=>{const asked=[];return again(100,[],240,135,432,sure,async j=>{asked.push(j.f);assert.ok(j.joining);return {f:j.f,frames:frames(counts[asked.length-1])}}).done.then(r=>[choose(r,100).f,asked.length])}
+ assert.deepEqual(await run([60,63,50]),[432,3])
+ assert.deepEqual(await run([60,80,50]),[384,3])
+ assert.deepEqual(await run([60],true),[432,1])
+})

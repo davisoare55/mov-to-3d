@@ -13,7 +13,7 @@ processApi.spawnSync=(bin,args)=>{
  assert.equal(args[args.indexOf('-protocol_whitelist')+1],'file')
  return info.fail?{status:1,stderr:'',stdout:''}:{status:0,stderr:info.log??log(info),stdout:info.stdout??stats(info.n)}
 }
-const {timing,scene,script,run}=require('./after.cjs')
+const {timing,scene,script,run,prepare}=require('./after.cjs')
 const {inspect,grid}=require('./decoder.cjs')
 processApi.spawnSync=spawnSync
 // Same path as the real app: FFmpeg log and frame stamps in, size and times out.
@@ -45,16 +45,34 @@ function after(code,exists=true){
    setValueAtTime(t,v){this.keys.push([t,v])},
    setValuesAtTimes(t,v){assert.equal(t.length,v.length);this.keys=Array.from(t,(x,i)=>[x,v[i]])},
    setInterpolationTypeAtKey(k,i,o){assert.ok(k>=1&&k<=this.keys.length);assert.deepEqual([i,o],['linear','hold']);this.holds.push(k)}}
-  const l={kind,property};layers.push(l);return l
+  const l={kind,property};layers.push(l)
+  property('ADBE Anchor Point').value=[0,0,0]
+  if(kind==='shape'){
+   const root=node()
+   l.property=name=>name==='ADBE Root Vectors Group'?root:property(name)
+   l.contents=()=>root.kids[0].kids
+  }
+  return l
+ }
+ // The inside of a shape layer: groups by position, their values by match name.
+ function node(type){
+  const kids=[],values={}
+  const self={type,kids,addProperty(name){const k=node(name);kids.push(k);return k},
+   property(x){
+    if(typeof x==='number')return kids[x-1]
+    if(x==='ADBE Vectors Group')return self
+    return values[x]??={keys:[],setValue(v){this.value=v},setValuesAtTimes(t,v){assert.equal(t.length,v.length);this.keys=Array.from(t,(a,i)=>[a,v[i]])}}
+   }}
+  return self
  }
  const project={importFile:o=>Object.assign(o,{mainSource:{}}),bitsPerChannel:8,workingSpace:'',items:{addComp:(name,w,h,par,duration,fps)=>{
   Object.assign(result,{w,h,par,duration,fps})
-  return {layers:{add:item=>Object.assign(layer('video'),{item}),addNull:()=>layer('null'),addCamera:()=>layer('camera')},openInViewer(){result.open=true}}
+  return {layers:{add:item=>Object.assign(layer('video'),{item}),addNull:()=>layer('null'),addCamera:()=>layer('camera'),addShape:()=>layer('shape')},openInViewer(){result.open=true}}
  }}}
  function File(name){result.file=name;this.exists=exists}
  File.openDialog=()=>null
  vm.runInNewContext(code,{app:{project,beginUndoGroup(){},endUndoGroup(){result.done=true}},File,ImportOptions:function(f){this.file=f},
-  MarkerValue:function(c){this.comment=c},AutoOrientType:{NO_AUTO_ORIENT:'none'},KeyframeInterpolationType:{LINEAR:'linear',HOLD:'hold'}})
+  MarkerValue:function(c){this.comment=c},Shape:function(){},AutoOrientType:{NO_AUTO_ORIENT:'none'},KeyframeInterpolationType:{LINEAR:'linear',HOLD:'hold'}})
  return result
 }
 const video=(n,opts={})=>parse(opts,stats(n))
@@ -355,4 +373,115 @@ test("the depth map sits right above the video, switched off, at the frame rate 
   run(json,"take.mp4",path.join(dir,"c.jsx"),"-",path.join(dir,"gone"))
   assert.ok(fs.existsSync(path.join(dir,"c.jsx")))
  }finally{fs.rmSync(dir,{recursive:true})}
+})
+
+// A value of a property of a simulated layer at a frame: keys on every frame where it changes, held otherwise.
+const valueAt=(p,time)=>{if(!p.keys.length)return p.value;let v=p.keys[0][1];for(const [t,x] of p.keys)if(t<=time+1e-7)v=x;return Array.isArray(v)?Array.from(v):v}
+function bezier(s){
+ const n=s.vertices.length,out=[],at=(list,k)=>list?Array.from(list[k]):[0,0]
+ for(let k=0;k<(s.closed?n:n-1);k++){
+  const a=Array.from(s.vertices[k]),d=Array.from(s.vertices[(k+1)%n]),o=at(s.outTangents,k),i=at(s.inTangents,(k+1)%n)
+  const b=[a[0]+o[0],a[1]+o[1]],c=[d[0]+i[0],d[1]+i[1]]
+  for(let j=0;j<=64;j++){const t=j/64,u=1-t;out.push([0,1].map(x=>u*u*u*a[x]+3*u*u*t*b[x]+3*u*t*t*c[x]+t*t*t*d[x]))}
+ }
+ return out
+}
+// Every visible wireframe layer of an object at a frame: its paths as points of the composition.
+function wires(ae,name,time){
+ return ae.layers.filter(l=>l.kind==='shape'&&l.name.startsWith(name+' - wireframe ')).flatMap(l=>{
+  if(l.property('ADBE Opacity').keys.length&&!valueAt(l.property('ADBE Opacity'),time))return []
+  const parent=l.parent,M=matrix(valueAt(parent.property('ADBE Orientation'),time)||[0,0,0]),P=valueAt(parent.property('ADBE Position'),time)
+  const L=matrix(valueAt(l.property('ADBE Orientation'),time)),q=valueAt(l.property('ADBE Position'),time)
+  const paths=l.contents().slice(0,-1).map(c=>bezier(valueAt(c.property('ADBE Vector Shape'),time)).map(([x,y])=>app(M,app(L,[x,y,0]).map((v,k)=>v+q[k])).map((v,k)=>v+P[k])))
+  return [{name:l.name.slice(name.length+13),layer:l,paths}]
+ })
+}
+const SHAPES={cylinder:{shape:'cylinder',size:[.2,.4]},bottle:{shape:'cylinder',size:[.2,.5],profile:[[-.5,.06],[-.3,.07],[-.15,.2],[.5,.2]]},ball:{shape:'ball',size:[.3]},box:{shape:'box',size:[.2,.3,.25]}}
+// Distance of a point, in the axes of the object, from the surface of its solid.
+function off({shape,size,profile},[x,y,z]){
+ if(shape==='ball')return Math.abs(Math.hypot(x,y,z)-size[0]/2)
+ // On some face of the box, and inside it on the other two axes.
+ if(shape==='box'){const d=[x,y,z].map((v,k)=>Math.abs(v)-size[k]/2);return Math.max(Math.min(...d.map(Math.abs)),...d)}
+ // A straight cylinder with the proportions of a can is drawn with narrower rims.
+ const tall=size[1],R=size[0]/2,neck=Math.min(.1*tall,R*.4),at=Math.hypot(x,z)
+ const rings=profile?profile.map(([a,r])=>[a*tall,r*tall]):[[-tall/2,R*.82],[-tall/2+neck,R],[tall/2-neck,R],[tall/2,R*.82]]
+ // Lids, lid rings and lines to their centres lie inside the ends.
+ if(Math.abs(Math.abs(y)-tall/2)<1e-4)return Math.max(0,at-size[0]*2)
+ let j=1
+ while(j<rings.length-1&&y>rings[j][0])j++
+ const [a,b]=[rings[j-1],rings[j]]
+ return Math.abs(at-(a[1]+(b[1]-a[1])*(y-a[0])/(b[0]-a[0])))
+}
+test('wireframe: shape layers on the null stay on the solid, hide without a mesh and change nothing when off',()=>{
+ for(const [w,h] of [[1920,1080],[1080,1920]])for(const [kind,solid] of Object.entries(SHAPES))for(const rotation of ['full','axis']){
+  const d=synthetic(8,grid(w,h)),{o}=withObjects(d),info=video(8,{w,h})
+  o.objects=[{...o.objects[0],name:kind,...solid,rotation}]
+  const frames=o.objects[0].frames
+  frames.forEach((f,i)=>f.spin=rotation==='full'&&i!==2)
+  frames[3]=null;frames[5].R=null
+  const off_=script(scene(d,info,'x',o)),code=script(scene(d,info,'x',o,true)),ae=after(code)
+  assert.equal(script(scene(d,info,'x',o,false)),off_);assert.ok(!off_.includes('wireframe'))
+  assert.match(code,/^[\x00-\x7f]*$/)
+  const layers=ae.layers.filter(l=>l.kind==='shape')
+  assert.ok(layers.length>=6&&layers.length<=20,kind+' '+layers.length)
+  const nul=ae.layers.find(l=>l.name===kind),cam=ae.layers.find(l=>l.kind==='camera'),zoom=cam.property('ADBE Camera Zoom').value
+  for(const l of layers){assert.equal(l.parent,nul);assert.ok(l.locked&&l.guideLayer&&l.threeDLayer)}
+  for(let i=0;i<8;i++){
+   const time=info.times[i],got=wires(ae,kind,time)
+   if(i===3||i===5){assert.equal(got.length,0);continue}
+   assert.equal(got.some(l=>l.name==='giro'),rotation==='full'&&i!==2&&kind!=='bottle')
+   const C=valueAt(cam.property('ADBE Position'),time),M=matrix(valueAt(cam.property('ADBE Orientation'),time))
+   const f=frames[i],unit=d.f*w/d.width
+   for(const l of got)for(const path of l.paths)for(const W of path){
+    // Back through the exported camera, then into the axes of the object: the point must lie on the solid.
+    const seen=app(turn(M),W.map((v,k)=>v-C[k]))
+    const scale=Math.hypot(...valueAt(nul.property('ADBE Position'),time).map((v,k)=>v-C[k]))/Math.hypot(...f.t)
+    const X=app(turn(f.R),seen.map((v,k)=>v/scale-f.t[k]))
+    // The two sides are slid along the line of sight, so they are compared where they show instead.
+    if(l.name==='contorno'&&kind!=='ball'){
+     const eye=app(turn(f.R),f.t).map(v=>-v),dir=X.map((v,k)=>v-eye[k]),far=Math.hypot(eye[0],eye[2])
+     const across=Math.abs(eye[0]*dir[2]-eye[2]*dir[0])/Math.hypot(dir[0],dir[2])
+     assert.ok(across<(solid.profile?solid.profile.at(-1)[1]*solid.size[1]:solid.size[0]/2)+1e-3,across+' '+far)
+    }else assert.ok(off(solid,X)*unit/f.t[2]<.5,kind+' '+rotation+' '+l.name+' '+off(solid,X))
+   }
+  }
+ }
+})
+test('a stretch of the video: nothing outside it is missing; a predicted position gets a marker',()=>{
+ const d=synthetic(),{o}=withObjects(d),info=video(12)
+ d.range=[2,9];o.range=[2,9]
+ for(const i of [0,1,10,11]){d.frames[i]=null;for(const j of o.objects)j.frames[i]=null}
+ d.frames[5]=null
+ for(const i of [2,3,8])o.objects[0].frames[i].guess=true
+ const ae=after(script(scene(d,info,'x',o))),cam=ae.layers.find(l=>l.kind==='camera'),nul=ae.layers.find(l=>l.name===o.objects[0].name)
+ assert.deepEqual(cam.property('ADBE Marker').keys.map(k=>[Math.round(k[0]*29.97),k[1].comment]),[[5,'sem medida']])
+ assert.deepEqual(nul.property('ADBE Marker').keys.map(k=>[Math.round(k[0]*29.97),Math.round(k[1].duration*29.97),k[1].comment]).sort((a,b)=>a[0]-b[0]),[[2,2,'posição estimada'],[5,1,'sem medida'],[8,1,'posição estimada']])
+})
+
+test('a depth map of a stretch starts at the time of its first frame',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mov3d '))
+ try{
+  const json=path.join(dir,'c.json'),maps=path.join(dir,'maps'),out=path.join(dir,'a.jsx')
+  fs.writeFileSync(json,JSON.stringify(synthetic()));fs.mkdirSync(maps)
+  fs.writeFileSync(path.join(maps,'depth.json'),JSON.stringify({version:1,width:1920,height:1080,fps:30000/1001,frames:5,first:4}))
+  fs.writeFileSync(path.join(maps,'take_0004.png'),'')
+  info={n:12}
+  run(json,'take.mp4',out,'-',maps)
+  const depth=after(fs.readFileSync(out,'utf8')).layers[1]
+  assert.equal(depth.name,'MOV3D Profundidade');close(depth.startTime,4*1001/30000)
+ }finally{fs.rmSync(dir,{recursive:true})}
+})
+test('an object cut by the border keeps the size of its nearest whole frame',()=>{
+ const I=[1,0,0,0,1,0,0,0,1],f=box=>({t:[0,0,4],R:null,box,outline:[]})
+ const d={width:480,height:270,f:400,cloud:Array.from({length:40},(_,i)=>[(i%8-4)*.3,((i>>3)-2)*.3,5]),frames:[0,1,2,3].map(i=>({C:[i*.1,0,0],R:I,inliers:50}))}
+ const o={camera:'tracked',f:400,width:480,height:270,objects:[{id:1,name:'x',shape:'other',rotation:'none',frames:[f([.4,.4,.6,.6]),f([.4,.6,.6,.8]),f([.4,.8,.6,1]),f([.4,.95,.6,1])]}]}
+ const P=prepare(d,{w:1920,h:1080,fps:25,times:[0,.04,.08,.12]},o)
+ assert.deepEqual(P.layers[0].scales.map(v=>+v.toFixed(6)),[1,1,1,1])
+})
+test('without a camera and objects there is only the video, for the depth map',()=>{
+ const info={w:1080,h:1920,fps:24,times:[0,1/24,2/24]}
+ const data=scene(undefined,info,'v.mp4',{empty:true,camera:'still',f:.9*1920,width:1080,height:1920,objects:[]})
+ assert.equal(data.objects,undefined);assert.equal(data.points.length,0);assert.deepEqual(data.gaps,[])
+ assert.ok(JSON.stringify(data).indexOf('null')<0);new Function(script(data))
+ assert.throws(()=>scene(undefined,info,'v.mp4',{camera:'still',f:1,width:1080,height:1920,objects:[]}))
 })

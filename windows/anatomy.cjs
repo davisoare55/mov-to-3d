@@ -1,7 +1,7 @@
 // node anatomy.cjs <video> <camera.json|-> <request.json> <result.json>
 // Hands, faces and bodies through the whole video, with MediaPipe's networks. request: {"parts":[..],"people":2}
 const fs=require('node:fs'),path=require('node:path')
-const G=require('./bodymath.cjs'),ai=require('./ai.cjs'),decode=require('./decoder.cjs'),open=require('./frames.cjs'),{depth}=require('./follow.cjs')
+const G=require('./bodymath.cjs'),ai=require('./ai.cjs'),decode=require('./decoder.cjs'),open=require('./frames.cjs'),range=require('./range.cjs'),{depth}=require('./follow.cjs')
 const round=(v,k=1e5)=>Math.round(v*k)/k
 const mean=v=>v.reduce((a,b)=>a+b,0)/v.length
 const extent=p=>{const x=p.map(q=>q[0]),y=p.map(q=>q[1]);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)]}
@@ -353,17 +353,22 @@ async function run(input,camera,request,say){
  const count=Math.max(1,Math.min(6,Math.round(request.people||2)))
  // The body also tells where to look for hands and faces and whose they are, asked for or not.
  const kinds=['body','face','hand'].filter(k=>k==='body'||asked.includes(k)),most={body:count,face:count,hand:2*count}
- const video=open(input,200e6),{size}=video,[W,H]=size,net=models()
+ const stretch=range(),full=open(input,200e6),{size}=full,[W,H]=size,net=models()
  const total=camera?camera.frames.length:open.count(input)
+ const [from,to]=stretch?[stretch[0],Math.min(stretch[1],total-1)]:[0,total-1]
+ if(from>=to)throw Error('Trecho fora do vídeo.')
  const part=k=>k==='hand'?'hands':k
- const report=(step,i,kind)=>{if(i%10===0||step==='follow'&&i===total-1)for(const k of kind?[kind]:asked)say(part(k),step,i+1,total)}
- let pieces,frames
+ let pieces,frames,video
+ const report=(step,i,kind)=>{if(i%10===0||step==='follow'&&i===video.real.length-1)for(const k of kind?[kind]:asked)say(part(k),step,video.real[i]-from+1,to-from+1)}
  try{
-  ({pieces,total:frames}=await forward(net,kinds,most,decode(input,'rgb24',size),size,report))
+  // The pictures of the stretch, each once: a repeated frame is neither looked at nor counted as standing still.
+  video=await open.distinct(full,total,[from,to])
+  const pictures=(async function*(){for(let k=0;k<video.real.length;k++){const rgb=await video.get(k);if(rgb)yield rgb}})()
+  ;({pieces,total:frames}=await forward(net,kinds,most,pictures,size,report))
   for(const list of Object.values(pieces))for(const t of list)t.total=frames
   await backward(net,pieces,video,report)
   pieces.body=await confirm(pieces.body,video,ai.dfine())
- }finally{await video.close()}
+ }finally{await full.close()}
  const found=people(pieces,most)
  const f=camera?camera.f*W/camera.width:.9*Math.max(W,H),cam={f,cx:W/2,cy:H/2}
  const grid=camera?[camera.width,camera.height]:decode.grid(W,H)
@@ -385,7 +390,9 @@ async function run(input,camera,request,say){
    for(const a of got.anchors)anchors.push({id:1001+anchors.length,track:tracks.length,...a})
   }
  }
- return {version:1,width:grid[0],height:grid[1],f:camera?camera.f:.9*Math.max(...grid),focal:camera?camera.focal:'presumida',camera:camera?'tracked':'still',tracks,anchors}
+ // Back to the frames of the video.
+ for(const t of [...tracks,...anchors])t.frames=open.spread(t.frames,video.of)
+ return {version:1,width:grid[0],height:grid[1],f:camera?camera.f:.9*Math.max(...grid),focal:camera?camera.focal:'presumida',camera:camera?'tracked':'still',...stretch&&{range:[from,to]},tracks,anchors}
 }
 async function main(){
  const [,,video,cameraFile,requestFile,out]=process.argv

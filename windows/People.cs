@@ -27,6 +27,7 @@ class PeopleFile {
  public double F;
  public int Width,Height;
  public List<Part> Parts=new List<Part>();
+ public int[] Range;
  public bool Still{get{return Camera=="still";}}
  public bool Fits(Track track){
   if(track==null)return Still;
@@ -37,6 +38,7 @@ class PeopleFile {
   var d=Read(file);
   var p=new PeopleFile{File=file,F=Json.Number(d["f"]),Width=(int)Json.Number(d["width"]),Height=(int)Json.Number(d["height"]),Camera=(string)d["camera"],Track=Json.Get(d,"track") as string};
   if(!(p.F>0&&p.Width>0&&p.Height>0)||(p.Camera!="tracked"&&p.Camera!="still")||Math.Abs((double)video.Width*p.Height/(video.Height*(double)p.Width)-1)>.004)throw new Exception(T.BadPeople);
+  p.Range=Prefs.Range(d,video.Count);
   foreach(Dictionary<string,object> j in (object[])d["tracks"]){
    var part=new Part{Id=(int)Json.Number(j["id"]),Name=(string)j["name"],Kind=(string)j["kind"],
     Links=((object[])j["links"]).Select(l=>Array.ConvertAll(Json.Numbers(l),v=>(int)v)).ToArray()};
@@ -76,6 +78,8 @@ class PeopleFile {
    if(part==null||!part.On)continue;
    var name=(string)a["name"];
    if(!name.StartsWith(part.Name+": "))a["name"]=part.Name+": "+name;
+   // The exporters count missing frames inside the stretch these points were made with.
+   if(Range!=null)a["range"]=Range;
    list.Add(a);
   }
   return list;
@@ -128,7 +132,7 @@ public partial class Studio {
    var on=Theme.Check(part.Name);on.IsChecked=part.On;on.MinHeight=26;on.ToolTip=T.PartSwitch;on.IsEnabled=export==null;
    on.Click+=(s,e)=>{part.On=on.IsChecked==true;saved=exportError=null;DrawPanel();Refresh(true);};
    content.Children.Add(on);
-   var line=Theme.Label(string.Format(T.PartSummary,part.Count,video.Count),11,Theme.Muted);line.Margin=new Thickness(23,0,0,2);content.Children.Add(line);
+   var line=Theme.Label(string.Format(T.PartSummary,part.Count,Length_(people.Range)),11,Theme.Muted);line.Margin=new Thickness(23,0,0,2);content.Children.Add(line);
    section.Children.Add(Gap(new Border{Background=Theme.Fill,CornerRadius=new CornerRadius(6),Padding=new Thickness(8,3,8,3),Child=content},6));
   }
  }
@@ -167,15 +171,15 @@ public partial class Studio {
    if(!Files.Writable(part)){peopleNote=T.SaveCanceled;DrawPanel();return;}
   }
   var request=Path.Combine(FrameCache.Folder,"pessoas-"+Guid.NewGuid().ToString("N")+".json");
-  var camera=stillOffer||track==null?null:track.File;
+  var camera=track==null?null:track.File;
   Child child;
   try{
    Directory.CreateDirectory(FrameCache.Folder);
    File.WriteAllText(request,Json.Write(new Dictionary<string,object>{{"parts",parts},{"people",2}}),new UTF8Encoding(false));
-   child=Child.Start("node.exe","anatomy.cjs "+Child.Quote(videoPath)+" "+(camera==null?"-":Child.Quote(camera))+" "+Child.Quote(request)+" "+Child.Quote(part));
+   child=Child.Start("node.exe","anatomy.cjs "+Child.Quote(videoPath)+" "+(camera==null?"-":Child.Quote(camera))+" "+Child.Quote(request)+" "+Child.Quote(part),RangeEnv());
   }catch(Exception e){Delete(request);peopleNote=e.Message;DrawPanel();return;}
   int ticket=generation;
-  peopleNote=null;saved=exportError=null;
+  peopleNote=null;saved=exportError=null;relative=true;
   StartJob(T.PeopleTitle,T.PeopleLoading,T.FollowingObjects,T.CancelObjects,T.ConfirmClosePeople,child.Kill,()=>{
    try{child.Process.WaitForExit(5000);}catch{}
    Delete(part);Delete(request);
@@ -202,7 +206,7 @@ public partial class Studio {
   jobNote=back?T.PeopleBack:T.PeopleForward;
   jobOf=string.Format(T.FrameOf,Math.Min(total,at),total);
   ShowJob();
-  SetFrame(Math.Max(0,Math.Min(video.Count-1,at-1)));
+  SetFrame(Math.Max(0,Math.Min(video.Count-1,At(at-1))));
  }
  void OnPeople(Child child,int code,string error,string part,string target,string camera){
   bool canceled=child.Killed;
@@ -224,8 +228,8 @@ public partial class Studio {
   if(loaded!=null){
    people=loaded;peopleWarning=null;found=null;skeletons.IsChecked=true;
    bool still=camera==null;
-   if(still){track=null;stillOffer=false;problem=null;}
-   Remember(still?(objects==null?"pessoas":"objetos"):track.Count==video.Count?"completo":"parte",still?null:track.File);
+   if(still)problem=null;
+   Remember(still?(objects==null?"pessoas":"objetos"):Status(track),still?null:track.File);
    Go(State.Result);
    // Show the first frame where somebody was seen.
    int first=Enumerable.Range(0,video.Count).FirstOrDefault(i=>loaded.Parts.Any(p=>p.Frames[i]!=null));
@@ -234,6 +238,6 @@ public partial class Studio {
   }
   peopleNote=message;
   Go(jobFrom);
-  SetFrame(0);
+  SetFrame(rangeA);
  }
 }

@@ -24,6 +24,7 @@ class Child:IDisposable {
  public static Child Start(string program,string args,params string[] environment){
   var info=new ProcessStartInfo(Path.Combine(Root,program),args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Root,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
   info.EnvironmentVariables.Remove("NODE_OPTIONS");info.EnvironmentVariables.Remove("NODE_PATH");
+  info.EnvironmentVariables.Remove("MOV3D_RANGE");info.EnvironmentVariables.Remove("MOV3D_WIREFRAME");
   for(int i=0;i+1<environment.Length;i+=2)info.EnvironmentVariables[environment[i]]=environment[i+1];
   var child=new Child();
   child.job=CreateJobObject(IntPtr.Zero,null);
@@ -113,6 +114,7 @@ class Track {
  public bool Rotation,Measured,Crowded;
  public Pose[] Frames;
  public double[][] Cloud,Seen;
+ public int[] Range;
  int[] order;
  public int Count{get{int n=0;foreach(var p in Frames)if(p!=null)n++;return n;}}
  public static Track Load(string file,Video video){
@@ -122,6 +124,7 @@ class Track {
   if(!(t.F>0&&t.Width>0&&t.Height>0)||Math.Abs((double)video.Width*t.Height/(video.Height*(double)t.Width)-1)>.004)throw new Exception(T.BadTrack);
   var frames=(object[])d["frames"];
   if(frames.Length!=video.Count)throw new Exception(T.BadTrack);
+  t.Range=Prefs.Range(d,frames.Length);
   t.Frames=new Pose[frames.Length];
   for(int i=0;i<frames.Length;i++){
    var p=frames[i] as Dictionary<string,object>;
@@ -210,6 +213,7 @@ static class Recents {
  }
  public static Recent Find(string path){return Load().Find(r=>string.Equals(r.path,path,StringComparison.OrdinalIgnoreCase));}
  public static void Remove(string path){var list=Load();list.RemoveAll(r=>string.Equals(r.path,path,StringComparison.OrdinalIgnoreCase));Save(list);}
+ public static void Clear(){Save(new List<Recent>());}
  public static void Put(Recent item){
   var list=Load();list.RemoveAll(r=>string.Equals(r.path,item.path,StringComparison.OrdinalIgnoreCase));
   list.Insert(0,item);

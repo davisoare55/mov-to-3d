@@ -134,18 +134,19 @@ class Screen:Drawn {
 }
 
 // An object in the timeline.
-class Lane {public string Name,Icon=Theme.Cube;public Brush Color;public bool[] Filled;}
-// Ruler, the camera and object tracks with their measured stretches and the needle.
+class Lane {public string Name,Icon=Theme.Cube;public Brush Color;public bool[] Filled,Guess;}
+// Ruler, the camera and object tracks with their measured stretches, the needle and the handles of the chosen stretch.
 class Timeline:Drawn {
  const double Left=176,Right=16,Top=10;
  Video video;
  bool[] filled;
  IList<Lane> lanes;
- int frame;
+ int frame,first,last,dragged;// dragged: 1 the start handle, 2 the end handle
  public Action<int> Seek;
+ public Action<int,int,bool> Stretch;
  public Timeline(){Height=68;Focusable=true;Cursor=Cursors.Hand;}
- public void Show(Video source,bool[] measured,int current,IList<Lane> objects){
-  video=source;filled=measured;frame=current;lanes=objects;Height=68+28*(objects==null?0:objects.Count);InvalidateVisual();
+ public void Show(Video source,bool[] measured,int current,IList<Lane> objects,int from,int to){
+  video=source;filled=measured;frame=current;lanes=objects;first=from;last=to;Height=68+28*(objects==null?0:objects.Count);InvalidateVisual();
  }
  double Span{get{return Math.Max(1,ActualWidth-Left-Right);}}
  FormattedText Text(string s,double size,Brush color){
@@ -185,26 +186,75 @@ class Timeline:Drawn {
    g.DrawRectangle(Theme.Header,null,new Rect(x-2,1,t.Width+4,Top-1+t.Height));
    g.DrawText(t,new Point(x,Top));
   }
-  Stretches(g,filled,track,Theme.Accent);
-  for(int i=0;lanes!=null&&i<lanes.Count;i++)Stretches(g,lanes[i].Filled,track+28*(i+1),lanes[i].Color);
+  Stretches(g,filled,null,track,Theme.Accent);
+  for(int i=0;lanes!=null&&i<lanes.Count;i++)Stretches(g,lanes[i].Filled,lanes[i].Guess,track+28*(i+1),lanes[i].Color);
+  // Outside the chosen stretch everything is darker; the two handles sit on the ruler.
+  double a=StartX,b=EndX,bottom=ActualHeight;
+  if(a>Left+.5)g.DrawRectangle(Dim,null,new Rect(Left,track-3,a-Left,bottom-track+3));
+  if(b<Left+Span-.5)g.DrawRectangle(Dim,null,new Rect(b,track-3,Left+Span-b,bottom-track+3));
+  // With the whole video chosen they are only there to be taken.
+  bool whole=first==0&&last>=video.Count-1;
+  if(whole)g.PushOpacity(.55);
+  foreach(var h in new[]{new[]{a,-7.0},new[]{b,7.0}}){
+   g.DrawRoundedRectangle(Theme.Yellow,null,new Rect(Math.Min(h[0],h[0]+h[1]),2,7,track-6),2,2);
+   if(!whole)g.DrawRectangle(Theme.Yellow,null,new Rect(h[0]-(h[1]<0?1:0),2,1,bottom-4));
+  }
+  if(whole)g.Pop();
  }
- void Stretches(DrawingContext g,bool[] measured,double top,Brush color){
-  double length=video.Length;
+ static readonly Brush Dim=Theme.Color("#b0111416");
+ double X(double time){return Left+time/video.Length*Span;}
+ double StartX{get{return X(video.Times[Math.Min(first,video.Count-1)]);}}
+ double EndX{get{return X(video.End(Math.Min(last,video.Count-1)));}}
+ // guess: frames whose position was predicted; their stretches are paler.
+ void Stretches(DrawingContext g,bool[] measured,bool[] guess,double top,Brush color){
   if(measured!=null)for(int i=0;i<measured.Length&&i<video.Count;){
    if(!measured[i]){i++;continue;}
-   int j=i;while(j+1<measured.Length&&j+1<video.Count&&measured[j+1])j++;
-   double a=Left+video.Times[i]/length*Span,b=Left+video.End(j)/length*Span;
+   bool pale=guess!=null&&guess[i];
+   int j=i;while(j+1<measured.Length&&j+1<video.Count&&measured[j+1]&&(guess!=null&&guess[j+1])==pale)j++;
+   double a=X(video.Times[i]),b=X(video.End(j));
+   if(pale)g.PushOpacity(.4);
    g.DrawRoundedRectangle(color,null,new Rect(a,top+3,Math.Max(1,b-a),14),2,2);
+   if(pale)g.Pop();
    i=j+1;
   }
  }
+ int FrameAt(double x){return video.At(Math.Max(0,Math.Min(1,(x-Left)/Span))*video.Length);}
+ // The handle under the pointer, if any.
+ int Handle(Point p){
+  if(video==null||video.Count<2||Stretch==null||p.Y>Top+22)return 0;
+  double a=Math.Abs(p.X-(StartX-3)),b=Math.Abs(p.X-(EndX+3));
+  return Math.Min(a,b)>8?0:a<=b?1:2;
+ }
+ // The end handle stands after its frame, so the pointer picks the frame before it.
+ void Drag(double x,bool done){
+  int i=FrameAt(dragged==1?x+3:x-3-Span*.5/video.Count);
+  if(dragged==1)Stretch(Math.Min(i,last-1),last,done);else Stretch(first,Math.Max(i,first+1),done);
+  if(Seek!=null)Seek(dragged==1?first:last);
+ }
  void Go(double x){
-  if(video!=null&&video.Count>0&&Seek!=null)Seek(video.At(Math.Max(0,Math.Min(1,(x-Left)/Span))*video.Length));
+  if(video!=null&&video.Count>0&&Seek!=null)Seek(FrameAt(x));
  }
  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){
-  if(!IsEnabled||e.GetPosition(this).X<Left-8)return;
-  CaptureMouse();Go(e.GetPosition(this).X);e.Handled=true;
+  var p=e.GetPosition(this);
+  if(!IsEnabled||p.X<Left-12)return;
+  e.Handled=true;
+  // Twice on the ruler: the whole video again.
+  if(e.ClickCount==2&&p.Y<=Top+22&&video!=null&&Stretch!=null){dragged=0;ReleaseMouseCapture();Stretch(0,video.Count-1,true);return;}
+  dragged=Handle(p);
+  if(dragged==0&&p.X<Left-8)return;
+  CaptureMouse();
+  if(dragged==0)Go(p.X);
  }
- protected override void OnMouseMove(MouseEventArgs e){if(IsMouseCaptured)Go(e.GetPosition(this).X);}
- protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){ReleaseMouseCapture();}
+ protected override void OnMouseMove(MouseEventArgs e){
+  var p=e.GetPosition(this);
+  if(IsMouseCaptured){if(dragged==0)Go(p.X);else Drag(p.X,false);return;}
+  int handle=Handle(p),lane=(int)Math.Floor((p.Y-Top-24)/28)-1;
+  Cursor=handle!=0?Cursors.SizeWE:Cursors.Hand;
+  var tip=handle==1?T.HandleStart:handle==2?T.HandleEnd:video!=null&&p.X>=Left&&lanes!=null&&lane>=0&&lane<lanes.Count&&lanes[lane].Guess!=null&&lanes[lane].Guess[FrameAt(p.X)]?T.Guessed:null;
+  if(!Equals(ToolTip,tip))ToolTip=tip;
+ }
+ protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){
+  if(IsMouseCaptured&&dragged!=0)Drag(e.GetPosition(this).X,true);
+  dragged=0;ReleaseMouseCapture();
+ }
 }

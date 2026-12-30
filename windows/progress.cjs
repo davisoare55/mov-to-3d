@@ -9,7 +9,7 @@ module.exports=(write,now=Date.now)=>{
  function follow({frame,live}){
   live.forEach(t=>{if(!ids.has(t))ids.set(t,rank(born++))})
   const points=live.slice().sort((a,b)=>ids.get(a)-ids.get(b)).slice(0,SHOWN).flatMap(t=>t.p.at(-1).map(v=>Math.round(v*10)/10))
-  send({stage:'follow',frame,n:live.length,points})
+  send({stage:'follow',frame,n:live.length,points,...report.first!==undefined&&{first:report.first}})
  }
  function report(name,frame,live){
   if(!write)return

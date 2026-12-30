@@ -1,12 +1,17 @@
 // Without a given f, the focal length is searched in the shot itself.
 // report(stage, frame, live tracks) only informs the app. It never changes the result.
 // mask(i), when given, marks with 1 the pixels of frame i that are not scenery. It is ready once read(i) returned.
+// A shot measured in less than WHOLE of its frames gets a second look. It needs every frame in memory: no more than
+// MEMORY bytes of them are kept, a longer shot keeps its first result.
+const WHOLE=.98,MEMORY=6e8
 async function sequence(cv,solve,N,read,obs,[W,H]=[480,270],f,report=()=>{},mask){
  const node=typeof module!=='undefined'
  const cx=W/2,cy=H/2, owned=new Set()
  function mat(...args){let m=args.length?cv.matFromArray(...args):new cv.Mat();owned.add(m);return m}
  function drop(...ms){for(const m of ms){m.delete();owned.delete(m)}}
- let live=[],prev
+ let live=[],prev,shaky=false
+ const grays=[],masks=[]
+ let bytes=0
  const all=[],shifts=[[0,0]],full=Math.floor((W-20)/18)*Math.floor((H-20)/18)
  const fast=v=>v&&Math.hypot(...v)>Math.max(W,H)/80
  // One strong corner per free cell: dense at the start, sparser for the later additions.
@@ -72,19 +77,42 @@ async function sequence(cv,solve,N,read,obs,[W,H]=[480,270],f,report=()=>{},mask
   return out
  }
  // New position of every live point, or null. Forward and backward flow must agree.
- function flow(a,b,guess){
-  const from=live.flatMap(t=>t.p.at(-1))
-  const src=mat(live.length,1,cv.CV_32FC2,from),dst=guess?mat(live.length,1,cv.CV_32FC2,from.map((v,k)=>v+guess[k&1])):mat()
-  const back=guess?mat(live.length,1,cv.CV_32FC2,from):mat(),ok=mat(),rev=mat(),err=mat()
+ function flow(a,b,guess,list=live,end=t=>t.p.at(-1)){
+  const from=list.flatMap(end)
+  const src=mat(list.length,1,cv.CV_32FC2,from),dst=guess?mat(list.length,1,cv.CV_32FC2,from.map((v,k)=>v+guess[k&1])):mat()
+  const back=guess?mat(list.length,1,cv.CV_32FC2,from):mat(),ok=mat(),rev=mat(),err=mat()
   const more=guess?[new cv.Size(21,21),3,new cv.TermCriteria(3,30,.01),cv.OPTFLOW_USE_INITIAL_FLOW]:[]
   cv.calcOpticalFlowPyrLK(a,b,src,dst,ok,err,...more)
   cv.calcOpticalFlowPyrLK(b,a,dst,back,rev,err,...more)
-  const found=live.map((t,j)=>{
-   const x=dst.data32F[2*j],y=dst.data32F[2*j+1],p=t.p.at(-1)
+  const found=list.map((t,j)=>{
+   const x=dst.data32F[2*j],y=dst.data32F[2*j+1],p=end(t)
    return ok.data[j]&&rev.data[j]&&x>=6&&y>=6&&x<W-6&&y<H-6&&Math.hypot(back.data32F[2*j]-p[0],back.data32F[2*j+1]-p[1])<=.65?[x,y]:null
   })
   drop(src,dst,back,ok,rev,err)
   return found
+ }
+ // Points are only planted and then followed forwards. Followed backwards too, from the frame where each was born,
+ // they also tie the frames before it. Returns new tracks: the others stay as they were.
+ function rewind(){
+  const tracks=all.map(t=>({s:t.s,p:t.p.slice()})),born=Array.from({length:N},()=>[])
+  for(const t of tracks)born[t.s].push(t)
+  let back=[],next=mat(H,W,cv.CV_8UC1,grays[N-1])
+  for(let i=N-2;i>=0;i--){
+   const img=mat(H,W,cv.CV_8UC1,grays[i]),off=masks[i]
+   back=back.concat(born[i+1])
+   if(back.length){
+    const found=flow(next,img,undefined,back,t=>t.p[0])
+    back=back.filter((t,j)=>{
+     if(!found[j]||off?.[Math.round(found[j][1])*W+Math.round(found[j][0])])return false
+     t.p.unshift(found[j]);t.s=i
+     return true
+    })
+   }
+   drop(next)
+   next=img
+  }
+  drop(next)
+  return tracks
  }
  try{
  // One frame ahead: the blur of a frame depends on the motion into it and out of it.
@@ -93,6 +121,7 @@ async function sequence(cv,solve,N,read,obs,[W,H]=[480,270],f,report=()=>{},mask
   const data=ahead
   if(data===undefined && N===Infinity){N=i;break}
   if(data.length!==W*H)throw Error('frame size')
+  if((bytes+=2*W*H)<MEMORY){grays[i]=data;masks[i]=mask?.(i)}
   ahead=i+1<N?await read(i+1):undefined
   coarse??=reduce(data)
   if(ahead?.length===W*H){const next=reduce(ahead);shifts.push(shift(coarse,next));coarse=next}
@@ -106,6 +135,8 @@ async function sequence(cv,solve,N,read,obs,[W,H]=[480,270],f,report=()=>{},mask
     const move=[0,1].map(k=>found.flatMap((p,j)=>p?[p[k]-live[j].p.at(-1)[k]]:[]).sort((a,b)=>a-b)[kept>>1])
     if(fast(move)||!fast(shifts[i]))shifts[i]=move
    }
+   // Many points lost at once: the shot may come out in parts.
+   shaky||=kept<.6*live.length
    // Fast motion that loses points: start from the predicted position and give both images the same motion blur.
    quick=fast(shifts[i])&&kept<.7*live.length
    if(quick){
@@ -133,7 +164,24 @@ async function sequence(cv,solve,N,read,obs,[W,H]=[480,270],f,report=()=>{},mask
  const spun=flat()&&turning()
  if(spun)return spun
  // The reconstruction with all cameras refined together. It also finds the focal length, when not given.
- const found=f?(node?require('./long.js').long:long)(cv,solve,N,all,f,cx,cy):await(node?require('./lens.js'):lens)(cv,solve,N,all,cx,cy,undefined,()=>report('build'))
+ // A second look, only used when the first result is partial: the points followed backwards as well, and the
+ // parts joined. A shot that lost many points starts it at once, side by side with the first.
+ const second=(value,sure)=>require('./lens.js').again(N,rewind(),cx,cy,value,sure),retry=node&&bytes<MEMORY
+ let spare=retry&&shaky?second(f??.9*Math.max(W,H),!!f):null
+ let found
+ try{
+  found=f?(node?require('./long.js').long:long)(cv,solve,N,all,f,cx,cy):await(node?require('./lens.js'):lens)(cv,solve,N,all,cx,cy,undefined,()=>report('build'))
+  const measured=d=>d?d.frames.filter(Boolean).length:0
+  if(retry&&measured(found)<WHOLE*N){
+   report('build')
+   if(found&&spare&&found.f!==spare.f&&found.measured){spare.stop();spare=null}
+   spare??=second(found?.f??f??.9*Math.max(W,H),!!(f||found?.measured))
+   // The frames of the first result stay as they were: the second only adds to them.
+   const results=(await spare.done).map(d=>found?require('./long.js').extend(all,found,d):d&&{...d,measured:false})
+   const more=require('./lens.js').choose(results,N)
+   if(measured(more)>measured(found))found=more
+  }
+ }finally{spare?.stop()}
  const steps=found&&{f:found.f,frames:found.frames,cloud:found.cloud,seen:found.seen,error:found.error}
  f??=found?.f??.9*Math.max(W,H)
  const tag={focal:found?.measured?'medida':'presumida'}
