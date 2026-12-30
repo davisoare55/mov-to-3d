@@ -18,7 +18,7 @@ using System.Windows.Shapes;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using Microsoft.Win32;
-[assembly: AssemblyVersion("0.2.1.5")]
+[assembly: AssemblyVersion("0.5.0.6")]
 // Without this WPF would behave as in .NET 4.0.
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 public partial class Studio:Window {

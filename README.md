@@ -2,7 +2,7 @@
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-Local camera, body and object tracking from a single video. Windows is an unsigned preview with JSON output. Blender and After Effects exports are available on Mac.
+Local camera, body and object tracking from a single video. Mac and Windows export to Blender and After Effects. The Windows app is not digitally signed yet.
 
 ## Demos
 
@@ -29,6 +29,18 @@ The synthetic demo follows a cup for 90 frames. The camera and the cup line up i
 Track the camera, then choose **Export tracking to After Effects…**. In After Effects use **File → Scripts → Run Script File…** and select the generated JSX. Keep the original video available. The script references its local path. Only run scripts you trust.
 
 Creates a composition with the video, animated camera and zoom, and 3D nulls for full-length point and object tracks. Markers show tracking state changes. Scale is estimated. Meshes and Gaussian splats remain available through Blender.
+
+## Windows
+
+Download **MOV3D-Setup.exe** (about 450 MB) and open it. It needs 64-bit Windows 11, installs for your user only and downloads nothing. The app is not signed, so SmartScreen may warn you. Choose **More info → Run anyway** only if the file came from the releases page of this project.
+
+- **Tracks** the camera over the full video or a range, objects (bottles, cans, balls and boxes), faces, hands and bodies.
+- **Depth maps** use an optional model, downloaded from inside the app.
+- **Each tool works by itself.** You do not need to track the camera first.
+- **Exports** to After Effects (with optional wireframes), Blender and Fusion. The Fusion export is experimental and has not been tested inside Fusion or Resolve yet.
+- **In English and Portuguese**, with a manual inside the app.
+
+It uses its own tracker. Finding objects by name, the full body mesh and gaussians are not available on Windows. Unmeasured frames stay empty, estimated positions are marked and scale is estimated.
 
 ## What it does
 
@@ -139,7 +151,7 @@ This is one easy, textured clip. It is not a benchmark, and real footage is hard
 - **Scale is estimated.** Measure something real in the scene if you need true units.
 - Longer clips require more memory. Select a range if needed.
 - Blur, plain walls, reflections and pure zooms lower the quality. The result says so in its frame states and notes.
-- The full engine requires Apple silicon. The Windows preview uses a separate tracker.
+- The full engine requires Apple silicon. The Windows app uses a separate tracker.
 
 ## Privacy
 

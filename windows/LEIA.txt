@@ -1,10 +1,14 @@
-MOV.3D | Prévia 0.2.1 · Build 5 | Windows 11 x64 com .NET Framework 4.8 ou superior (componente do sistema)
+MOV.3D 0.5.0 · Build 6 | Windows 11 x64 com .NET Framework 4.8 ou superior (componente do sistema)
 
 O que é: descobre como a câmera se moveu num vídeo deste computador e leva a câmera 3D, os pontos, os objetos e as pessoas para o After Effects, o Blender ou o Fusion. Tudo é processado aqui; nenhum vídeo é enviado.
 
-Instalação: abra MOV3D-Setup.exe. Ele instala por usuário em %LOCALAPPDATA%\MOV3D, cria MOV.3D Build 5 no menu Iniciar e abre o aplicativo, sem baixar nada. A reinstalação verifica os arquivos e mantém a prévia anterior separada. Para remover, apague a pasta desta versão e o atalho.
+Instalação: abra MOV3D-Setup.exe. Uma janela pequena mostra o andamento. Ele instala só para o seu usuário em %LOCALAPPDATA%\MOV3D\Build6, cria o atalho MOV.3D no menu Iniciar (tirando o de versões anteriores) e abre o aplicativo, sem baixar nada. As pastas de versões anteriores ficam onde estão.
 
-Como abrir: menu Iniciar > MOV.3D Build 5, ou "Abrir com" num vídeo. Abra somente vídeos de origem confiável.
+Reinstalar: abra o instalador de novo. Se os arquivos estão certos, ele só abre o app; se algum falta ou foi alterado, ele troca a pasta Build6 por uma nova. Para isso o MOV.3D precisa estar fechado.
+
+Para remover: apague a pasta %LOCALAPPDATA%\MOV3D\Build6 e o atalho MOV.3D do menu Iniciar. A IA de profundidade baixada, as preferências e os vídeos recentes ficam em %LOCALAPPDATA%\MOV3D; apague essa pasta inteira para tirar tudo.
+
+Como abrir: menu Iniciar > MOV.3D, ou "Abrir com" num vídeo. Abra somente vídeos de origem confiável.
 
 O manual está no app: aperte F1 ou clique em Ajuda > Como usar.
 

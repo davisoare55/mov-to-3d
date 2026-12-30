@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.5.0 Build 6
+
+Windows:
+
+- Any aspect ratio, long shots and range selection.
+- Object, face, hand and body tracking, and depth maps. Each tool works without tracking the camera first.
+- Camera tracking ignores people and handles repeated frames.
+- Exports to After Effects (with optional wireframes), Blender and, as an experiment, Fusion.
+- New interface in Portuguese and English, with a manual inside the app.
+- The installer shows its progress and can be run again to repair or update the app.
+
 ## 0.5.0 Build 5
 
 - Full video or a selected range on Mac. Windows streams the full clip.

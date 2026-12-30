@@ -1,10 +1,14 @@
-MOV.3D | Preview 0.2.1 · Build 5 | Windows 11 x64 with .NET Framework 4.8 or later (system component)
+MOV.3D 0.5.0 · Build 6 | Windows 11 x64 with .NET Framework 4.8 or later (system component)
 
 What it is: finds out how the camera moved in a video on this computer and takes the 3D camera, the points, the objects and the people to After Effects, Blender or Fusion. Everything is processed here; no video is uploaded.
 
-Installation: open MOV3D-Setup.exe. It installs per user in %LOCALAPPDATA%\MOV3D, creates MOV.3D Build 5 in the Start menu and opens the app, downloading nothing. Reinstalling checks the files and keeps the previous preview apart. To remove it, delete the folder of this version and the shortcut.
+Installation: open MOV3D-Setup.exe. A small window shows the progress. It installs for your user only, in %LOCALAPPDATA%\MOV3D\Build6, creates the MOV.3D shortcut in the Start menu (removing the one of earlier versions) and opens the app, downloading nothing. The folders of earlier versions stay where they are.
 
-How to open: Start menu > MOV.3D Build 5, or "Open with" on a video. Open only videos from a source you trust.
+Reinstalling: open the installer again. If the files are right it only opens the app; if one is missing or changed it replaces the Build6 folder with a new one. MOV.3D has to be closed for that.
+
+To remove it: delete the folder %LOCALAPPDATA%\MOV3D\Build6 and the MOV.3D shortcut in the Start menu. The downloaded depth AI, your preferences and the recent videos are in %LOCALAPPDATA%\MOV3D; delete that whole folder to remove everything.
+
+How to open: Start menu > MOV.3D, or "Open with" on a video. Open only videos from a source you trust.
 
 The manual is in the app: press F1 or click Help > How to use.
 

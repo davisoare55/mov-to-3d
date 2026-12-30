@@ -2,7 +2,7 @@
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
-Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Windows é uma prévia sem assinatura, com saída JSON. As exportações para Blender e After Effects estão no Mac.
+Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Mac e Windows exportam para Blender e After Effects. O app de Windows ainda não tem assinatura digital.
 
 ## Demos
 
@@ -29,6 +29,18 @@ A demonstração usa um [vídeo sintético de 90 quadros](examples/demo.mp4). Ve
 Rastreie a câmera e escolha **Exportar tracking para After Effects…**. No After Effects, abra **Arquivo → Scripts → Executar arquivo de script…** e selecione o JSX gerado. Mantenha o vídeo original disponível. O script inclui o caminho local do vídeo. Execute apenas scripts de confiança.
 
 A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para pontos e objetos com trajetórias da duração do trecho. Marcadores indicam mudanças de estado do rastreio. A escala é estimada. Para malhas e gaussianos, use o Blender.
+
+## Windows
+
+Baixe o **MOV3D-Setup.exe** (cerca de 450 MB) e abra. Ele precisa do Windows 11 de 64 bits, instala só para o seu usuário e não baixa nada. Como o app não tem assinatura, o SmartScreen pode avisar. Escolha **Mais informações → Executar assim mesmo** somente se o arquivo veio da página de versões deste projeto.
+
+- **Rastreia** a câmera no vídeo inteiro ou num trecho, objetos (garrafas, latas, bolas e caixas), rosto, mãos e corpo.
+- **Mapas de profundidade** usam um modelo opcional, baixado dentro do app.
+- **Cada ferramenta funciona sozinha.** Não é preciso rastrear a câmera antes.
+- **Exporta** para After Effects (com wireframe opcional), Blender e Fusion. A exportação para o Fusion é experimental e ainda não foi testada dentro do Fusion ou do Resolve.
+- **Em português e inglês**, com manual dentro do app.
+
+Ele usa um rastreador próprio. Busca de objetos pelo nome, malha completa do corpo e gaussians não estão disponíveis no Windows. Quadros sem medida ficam vazios, posições estimadas são marcadas e a escala é estimada.
 
 ## O que faz
 
