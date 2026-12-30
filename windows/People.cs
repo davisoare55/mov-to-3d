@@ -19,6 +19,14 @@ class Part {
  public double[][][] Frames;
  public bool On=true;
  public int Count{get{return Frames.Count(f=>f!=null);}}
+ // Shown in the present language. The stored name stays as it was made, for the exports.
+ static readonly string[] Portuguese={"Mão direita","Mão esquerda","Rosto","Corpo"},English={"Right hand","Left hand","Face","Body"};
+ public string Title{get{
+  var m=System.Text.RegularExpressions.Regex.Match(Name,"^("+string.Join("|",Portuguese)+"|"+string.Join("|",English)+@")((?: \d+)?(?: \((?:outra|other)\))*)$");
+  if(!m.Success)return Name;
+  int i=Math.Max(Array.IndexOf(Portuguese,m.Groups[1].Value),Array.IndexOf(English,m.Groups[1].Value));
+  return (T.En?English:Portuguese)[i]+m.Groups[2].Value.Replace(T.En?"(outra)":"(other)",T.En?"(other)":"(outra)");
+ }}
 }
 
 // The JSON of anatomy.cjs, plus "track": the camera file its scale belongs to.
@@ -129,7 +137,7 @@ public partial class Studio {
   foreach(var p in people.Parts){
    var part=p;
    var content=new StackPanel();
-   var on=Theme.Check(part.Name);on.IsChecked=part.On;on.MinHeight=26;on.ToolTip=T.PartSwitch;on.IsEnabled=export==null;
+   var on=Theme.Check(part.Title);on.IsChecked=part.On;on.MinHeight=26;on.ToolTip=T.PartSwitch;on.IsEnabled=export==null;
    on.Click+=(s,e)=>{part.On=on.IsChecked==true;saved=exportError=null;DrawPanel();Refresh(true);};
    content.Children.Add(on);
    var line=Theme.Label(string.Format(T.PartSummary,part.Count,Length_(people.Range)),11,Theme.Muted);line.Margin=new Thickness(23,0,0,2);content.Children.Add(line);

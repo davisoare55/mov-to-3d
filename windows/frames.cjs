@@ -1,7 +1,7 @@
 // Random access to the frames of a video in constant memory: one FFmpeg stream, restarted to go back.
 // Going backwards, a whole chunk before the wanted frame is decoded and kept, so each restart serves many frames.
 const {spawn,spawnSync}=require('node:child_process')
-const decode=require('./decoder.cjs')
+const decode=require('./decoder.cjs'),L=require('./lang.cjs')
 const bin=process.platform==='win32'?require('node:path').join(__dirname,'ffmpeg.exe'):'ffmpeg'
 // Like decoder.cjs, but silent: here streams are often dropped half way, and FFmpeg would complain each time.
 async function* read(input,[W,H]){
@@ -16,7 +16,7 @@ async function* read(input,[W,H]){
    chunk.copy(frame,used,i,i+n);used+=n;i+=n
    if(used===frame.length){yield frame;frame=Buffer.allocUnsafe(W*H*3);used=0}
   }
-  if(await closed!==0||failure||used)throw failure||Error('Não foi possível ler o vídeo.')
+  if(await closed!==0||failure||used)throw failure||Error(L('Não foi possível ler o vídeo.','Could not read the video.'))
  }finally{
   if(child.exitCode===null&&child.pid)child.kill()
   await closed
@@ -59,6 +59,6 @@ module.exports.spread=(list,of)=>of.map(k=>k<0?null:list[k])
 module.exports.count=input=>{
  const p=spawnSync(bin,['-hide_banner','-nostdin','-protocol_whitelist','file','-i',input,'-fps_mode','passthrough','-vf','scale=64:36','-f','rawvideo','-y',process.platform==='win32'?'NUL':'/dev/null'],{windowsHide:true,encoding:'utf8',maxBuffer:2**28})
  const n=[...String(p.stderr).matchAll(/frame=\s*(\d+)/g)].pop()
- if(!n)throw Error('Não foi possível ler o vídeo.')
+ if(!n)throw Error(L('Não foi possível ler o vídeo.','Could not read the video.'))
  return +n[1]
 }

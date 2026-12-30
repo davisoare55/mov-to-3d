@@ -1,4 +1,4 @@
-const {spawn,spawnSync}=require('node:child_process')
+const {spawn,spawnSync}=require('node:child_process'),L=require('./lang.cjs')
 const bin=process.platform==='win32'?require('node:path').join(__dirname,'ffmpeg.exe'):'ffmpeg'
 // range: [first, last] frames to give, the whole video without it. FFmpeg stops after the last one.
 module.exports=async function* decode(input,format,[W,H]=[480,270],range){
@@ -31,10 +31,10 @@ module.exports=async function* decode(input,format,[W,H]=[480,270],range){
 // Runs FFmpeg to a null output. Its log describes the stream after rotation metadata.
 function inspect(input,args){
  const p=spawnSync(bin,['-hide_banner','-nostdin','-y','-protocol_whitelist','file','-i',input,'-fps_mode','passthrough',...args,'-f','rawvideo',process.platform==='win32'?'NUL':'/dev/null'],{windowsHide:true,encoding:'utf8',maxBuffer:2**28})
- if(p.error||p.status!==0)throw Error('Não foi possível ler o vídeo.')
+ if(p.error||p.status!==0)throw Error(L('Não foi possível ler o vídeo.','Could not read the video.'))
  const line=p.stderr.slice(p.stderr.indexOf('Output #0')).split(/\r?\n/).find(s=>/Stream #0:0.*Video:/.test(s))||''
  const size=line.match(/, (\d+)x(\d+)/),sar=line.match(/SAR (\d+):(\d+)/)
- if(!size)throw Error('Não foi possível ler a resolução do vídeo.')
+ if(!size)throw Error(L('Não foi possível ler a resolução do vídeo.','Could not read the video resolution.'))
  return {w:Math.round(size[1]*(sar?sar[1]/sar[2]:1)),h:+size[2],line,stdout:p.stdout}
 }
 // Analysis grid: longest side up to 480, any aspect ratio. 16:9 gives 480 x 270.

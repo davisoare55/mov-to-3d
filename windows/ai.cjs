@@ -18,7 +18,7 @@ function useCard(){
 }
 function session(file,gpu,threads){
  if(!binding){binding=require(path.join(home,'onnxruntime_binding.node'));binding.initOrtOnce(3,Tensor,true)}
- if(!fs.existsSync(path.join(home,file)))throw Error('Falta o modelo de IA: '+file)
+ if(!fs.existsSync(path.join(home,file)))throw Error(require('./lang.cjs')('Falta o modelo de IA: ','Missing AI model: ')+file)
  const load=async names=>{
   const s=new binding.InferenceSession()
   await s.loadModel(path.join(home,file),{executionProviders:names.map(name=>({name})),logSeverityLevel:3,...threads&&{intraOpNumThreads:threads}})

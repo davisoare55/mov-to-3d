@@ -25,6 +25,8 @@ class Child:IDisposable {
   var info=new ProcessStartInfo(Path.Combine(Root,program),args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Root,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
   info.EnvironmentVariables.Remove("NODE_OPTIONS");info.EnvironmentVariables.Remove("NODE_PATH");
   info.EnvironmentVariables.Remove("MOV3D_RANGE");info.EnvironmentVariables.Remove("MOV3D_WIREFRAME");
+  // The engines speak the language of the window.
+  info.EnvironmentVariables["MOV3D_LANG"]=T.En?"en":"pt";
   for(int i=0;i+1<environment.Length;i+=2)info.EnvironmentVariables[environment[i]]=environment[i+1];
   var child=new Child();
   child.job=CreateJobObject(IntPtr.Zero,null);

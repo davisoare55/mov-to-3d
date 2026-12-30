@@ -1,7 +1,7 @@
 // node follow.cjs <video> <camera.json|-> <request.json> <result.json>   Follows objects through the whole video.
 const fs=require('node:fs'),path=require('node:path')
 const F=require('./fit.cjs'),M=require('./mask.cjs'),open=require('./frames.cjs'),ai=require('./ai.cjs'),track=require('./track.cjs'),solid=require('./solid.cjs'),recover=require('./recover.cjs'),lathe=require('./lathe.cjs')
-const range=require('./range.cjs')
+const range=require('./range.cjs'),L=require('./lang.cjs')
 const round=(v,k=1e5)=>Math.round(v*k)/k
 const median=v=>v.sort((a,b)=>a-b)[v.length>>1]
 // Least IoU of the drawn solid and the cut (their hulls) for the mesh to be shown.
@@ -44,16 +44,16 @@ function depth(camera){
 }
 async function main(){
  const [,,video,cameraFile,requestFile,out]=process.argv
- if(!out)throw Error('Uso: follow.cjs <video> <camera.json|-> <pedido.json> <saida.json>')
+ if(!out)throw Error(L('Uso: follow.cjs <video> <camera.json|-> <pedido.json> <saida.json>','Usage: follow.cjs <video> <camera.json|-> <request.json> <output.json>'))
  if(fs.existsSync(out))throw Error('Output exists: '+out)
  const input=path.resolve(video),request=JSON.parse(fs.readFileSync(requestFile,'utf8').replace(/^﻿/,''))
  const camera=cameraFile==='-'?null:JSON.parse(fs.readFileSync(cameraFile,'utf8').replace(/^﻿/,''))
- if(!request.objects?.length)throw Error('Nenhum objeto no pedido.')
+ if(!request.objects?.length)throw Error(L('Nenhum objeto no pedido.','No object in the request.'))
  const stretch=range(),full=open(input),{size}=full,[W,H]=size
  const total=camera?camera.frames.length:open.count(input)
  const [from,to]=stretch?[stretch[0],Math.min(stretch[1],total-1)]:[0,total-1]
- if(from>=to)throw Error('Trecho fora do vídeo.')
- for(const w of request.objects)if(stretch&&!((w.frame|0)>=from&&(w.frame|0)<=to))throw Error('O quadro escolhido de "'+w.name+'" está fora do trecho.')
+ if(from>=to)throw Error(L('Trecho fora do vídeo.','The range is outside the video.'))
+ for(const w of request.objects)if(stretch&&!((w.frame|0)>=from&&(w.frame|0)<=to))throw Error(L('O quadro escolhido de "'+w.name+'" está fora do trecho.','The frame picked for "'+w.name+'" is outside the range.'))
  // Lens in video pixels: the camera's, scaled, or the same assumption the camera tracking makes.
  const f=camera?camera.f*W/camera.width:.9*Math.max(W,H),cam={f,cx:W/2,cy:H/2}
  const grid=camera?[camera.width,camera.height]:require('./decoder.cjs').grid(W,H)
@@ -73,7 +73,7 @@ async function main(){
   const all=await track(cv,src,engine,chosen,count,(k,i)=>seenAt[i].forEach(f=>say(0,'follow',f)),look)
   for(const [k,wanted] of chosen.entries()){
    const followed=all[k]
-   if(!followed){console.error('Não consegui recortar: '+wanted.name);continue}
+   if(!followed){console.error(L('Não consegui recortar: ','Could not cut out: ')+wanted.name);continue}
    const kind=['cylinder','ball','box'].includes(wanted.shape)?wanted.shape:'other'
    const sized=v=>round(Math.max(0,Math.min(1,v)),1e4)
    const frameBox=box=>box.map((v,i)=>sized(v/size[i%2]))
@@ -101,10 +101,10 @@ async function main(){
     }
    }
    entry||=flat(cam,scene,wanted,followed,size,f=>frameBox(f.box),outline)
-   if(entry)objects.push({...entry,frames:open.spread(entry.frames,src.of)});else console.error('Sem medida confiável: '+wanted.name)
+   if(entry)objects.push({...entry,frames:open.spread(entry.frames,src.of)});else console.error(L('Sem medida confiável: ','No reliable measure: ')+wanted.name)
   }
  }finally{await full.close()}
- if(!objects.length){console.error('Nenhum objeto pôde ser seguido.');process.exitCode=7;return}
+ if(!objects.length){console.error(L('Nenhum objeto pôde ser seguido.','No object could be followed.'));process.exitCode=7;return}
  const cameraF=camera?camera.f:.9*Math.max(...grid)
  fs.writeFileSync(out,JSON.stringify({version:1,width:grid[0],height:grid[1],f:cameraF,focal:camera?camera.focal:'presumida',camera:camera?'tracked':'still',...stretch&&{range:[from,to]},objects}),{flag:'wx'})
 }

@@ -485,7 +485,7 @@ public partial class Studio {
  List<Lane> Lanes(){
   if(state!=State.Result)return null;
   return items.Where(i=>i.Result!=null).Select(i=>new Lane{Name=i.Name,Color=ColorOf(i),Filled=Array.ConvertAll(i.Result.Frames,f=>f!=null),Guess=Array.ConvertAll(i.Result.Frames,f=>f!=null&&f.Guess)})
-   .Concat(ChosenParts.Select(p=>new Lane{Name=p.Name,Color=BoneColor,Icon=Theme.Person,Filled=Array.ConvertAll(p.Frames,f=>f!=null)})).ToList();
+   .Concat(ChosenParts.Select(p=>new Lane{Name=p.Title,Color=BoneColor,Icon=Theme.Person,Filled=Array.ConvertAll(p.Frames,f=>f!=null)})).ToList();
  }
 
  // ---- panel ----

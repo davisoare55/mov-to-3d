@@ -114,6 +114,13 @@ public partial class Studio:Window {
  ContextMenu Menu(){
   var menu=new ContextMenu();
   Item(menu,T.HowTo,()=>ShowManual(true));
+  menu.Items.Add(new Separator{Background=Theme.Line,Margin=new Thickness(6,4,6,4)});
+  menu.Items.Add(new MenuItem{Header=T.Language,IsEnabled=false});
+  foreach(var l in new[]{new[]{"pt",T.Portuguese},new[]{"en",T.English}}){
+   var to=l[0];bool on=to==(T.En?"en":"pt");
+   var item=Item(menu,on?l[1]+"  ✓":l[1],()=>ChangeLanguage(to));item.Padding=new Thickness(24,4,10,4);item.IsEnabled=on||CanRestart;
+  }
+  menu.Items.Add(new Separator{Background=Theme.Line,Margin=new Thickness(6,4,6,4)});
   menu.Items.Add(new MenuItem{Header=T.Licenses,IsEnabled=false});
   var files=new[]{new[]{T.LicenseApp,"LICENSE"},new[]{T.LicenseFfmpeg,"FFmpeg-LGPL.txt"},new[]{T.LicenseNode,"Node-LICENSE"},new[]{T.LicenseOpenCv,"OpenCV-JS-LICENSE"},new[]{T.LicenseLlvm,"LLVM-MinGW.txt"}};
   foreach(var f in files){var file=f[1];Item(menu,f[0],()=>Notepad(file)).Padding=new Thickness(24,4,10,4);}
@@ -121,6 +128,20 @@ public partial class Studio:Window {
   Item(menu,T.Support,()=>Web("https://github.com/davisoare55/mov-to-3d#support"));
   Item(menu,T.Letr,()=>Web("https://apps.apple.com/app/id6771157732"));
   return menu;
+ }
+ // ---- language ----
+ // Not while something is being made: the restart would throw it away.
+ bool CanRestart{get{return !Busy&&detector==null;}}
+ // The app starts again in the other language, with the present video opened as from the recent list.
+ void ChangeLanguage(string to){
+  if(to==(T.En?"en":"pt")||!CanRestart)return;
+  SaveNames();
+  if(Pending&&MessageBox.Show(this,T.RestartAsk,T.App,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+  Prefs.Language=to;
+  var args=state!=State.Start&&videoPath!=null?Child.Quote(videoPath)+" /recent":"";
+  try{Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,args){UseShellExecute=false,WorkingDirectory=Child.Root});}
+  catch{MessageBox.Show(this,T.RestartFailed,T.App);return;}
+  Close();
  }
  static MenuItem Item(ContextMenu menu,string title,Action act){
   var item=new MenuItem{Header=title};item.Click+=(s,e)=>act();menu.Items.Add(item);return item;
@@ -207,6 +228,9 @@ public partial class Studio:Window {
    foreach(var item in recents)page.Children.Add(Row(item));
   }
   var local=Theme.Label(T.Local,13,Theme.Muted);local.TextAlignment=TextAlignment.Center;local.Margin=new Thickness(0,32,0,0);page.Children.Add(local);
+  var other=Theme.Button(T.En?T.Portuguese:T.English,null,null,28,false,false,12);other.Background=other.BorderBrush=Brushes.Transparent;other.Foreground=Theme.Muted;
+  other.HorizontalAlignment=HorizontalAlignment.Center;other.Margin=new Thickness(0,8,0,0);other.IsEnabled=CanRestart;
+  other.Click+=(s,e)=>ChangeLanguage(T.En?"pt":"en");page.Children.Add(other);
   start.Content=page;
  }
  UIElement Row(Recent item){
@@ -791,7 +815,7 @@ public partial class Studio:Window {
   var app=new Application();
   app.DispatcherUnhandledException+=(s,e)=>{MessageBox.Show(e.Exception.Message,T.App);e.Handled=true;};
   var window=new Studio();
-  if(args.Length>0)window.Loaded+=(s,e)=>window.Open(args[0],false);
+  if(args.Length>0)window.Loaded+=(s,e)=>window.Open(args[0],args.Length>1&&args[1]=="/recent");
   app.Run(window);
  }
 }

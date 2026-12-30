@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -15,6 +16,11 @@ static class Prefs {
  }
  static void Save(Dictionary<string,object> d){
   try{Directory.CreateDirectory(Recents.Folder);File.WriteAllText(File_,Json.Write(d),new UTF8Encoding(false));}catch{}
+ }
+ // "pt" or "en". Without a choice: Portuguese on a Portuguese Windows, English elsewhere.
+ public static string Language{
+  get{var v=Json.Get(Load(),"language") as string;return v=="pt"||v=="en"?v:CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="pt"?"pt":"en";}
+  set{var d=Load();d["language"]=value;Save(d);}
  }
  public static bool Wireframe{
   get{return Equals(Json.Get(Load(),"wireframe"),true);}

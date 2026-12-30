@@ -1,7 +1,7 @@
 // Export the camera mode JSON as a .setting file of nodes for the Fusion page of DaVinci Resolve.
 // Usage: node fusion.cjs result.json|- video.mp4 new.setting [objects.json]
 // Spline and presence keys follow scripts/export_fusion.py of davisoare55/mov-to-3d (branch windows-build6), GPL-3.0.
-const {model,runs,product,command}=require('./after.cjs')
+const {model,runs,product,command}=require('./after.cjs'),L=require('./lang.cjs')
 
 // Camera axes (x right, y down, z forward) to Fusion's: Y up, a camera looks down -Z. Both flips are the same.
 const FLIP=[1,0,0,0,-1,0,0,0,-1],flip=([x,y,z])=>[x,-y,-z]
@@ -22,7 +22,7 @@ function scene(d,info,o){
  const keys=(frames,values)=>frames.flatMap((i,n)=>n&&i>frames[n-1]+1?[[before(at[i-1],at[i]),values[n-1]],[at[i],values[n]]]:[[at[i],values[n]]])
  const axes=(frames,values)=>[0,1,2].map(k=>keys(frames,values.map(v=>v[k])))
  const turns=list=>{let last;return list.map(R=>last=angles(product(FLIP,product(R,FLIP)),last))}
- const lost=list=>list.length?'sem medida: quadros '+runs(list).map(([a,b])=>a===b?''+a:a+'-'+b).join(', '):''
+ const lost=list=>list.length?L('sem medida: quadros ','not measured: frames ')+runs(list).map(([a,b])=>a===b?''+a:a+'-'+b).join(', '):''
  const missing=shown=>at.flatMap((f,i)=>shown.includes(i)?[]:[i])
  // Presence: 1 on measured frames, 0 elsewhere, switching right at the frame.
  const presence=shown=>{
@@ -52,11 +52,11 @@ function scene(d,info,o){
      presence:gone.length?presence(shown):null,note:lost(asked(gone))}}
   })}
 }
-const number=v=>{if(!Number.isFinite(v))throw Error('Valor inválido para o Fusion.');return String(+v.toFixed(9))}
+const number=v=>{if(!Number.isFinite(v))throw Error(L('Valor inválido para o Fusion.','Invalid value for Fusion.'));return String(+v.toFixed(9))}
 // Lua string, ASCII: other bytes as decimal escapes of their UTF-8.
 const text=s=>'"'+Array.from(Buffer.from(s,'utf8'),b=>b===34||b===92?'\\'+String.fromCharCode(b):b<32||b>126?'\\'+String(b).padStart(3,'0'):String.fromCharCode(b)).join('')+'"'
 // An identifier for the node name.
-const safe=name=>name.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40)||'Objeto'
+const safe=name=>name.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40)||L('Objeto','Object')
 
 function setting(s){
  const tools=[]
@@ -88,7 +88,7 @@ function setting(s){
   ['FLength',value(number(s.lens.focal))],['ApertureW',value(number(s.lens.aperture[0]))],['ApertureH',value(number(s.lens.aperture[1]))],
   ['PerspNearClip',value('0.01')],['PerspFarClip',value('100000')],...comment(s.camera.note)],0,0)
  s.points.forEach((p,i)=>{
-  const name='MOV3D_Ponto'+String(i+1).padStart(2,'0')
+  const name=L('MOV3D_Ponto','MOV3D_Point')+String(i+1).padStart(2,'0')
   tool(name,'Locator3D',p.map((v,k)=>[`["Transform3DOp.Translate.${'XYZ'[k]}"]`,value(number(v))]),110*(i%8),99+33*(i>>3))
   scene3d.push(name)
  })

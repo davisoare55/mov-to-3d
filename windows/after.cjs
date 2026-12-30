@@ -2,20 +2,20 @@
 // Usage: node after.cjs result.json video.mp4 new.jsx [objects.json|- [depth-folder]]
 // With "-" as result.json the camera stands still and only the objects are exported.
 const fs=require('node:fs'),path=require('node:path')
-const {inspect}=require('./decoder.cjs'),wire=require('./wire.cjs')
+const {inspect}=require('./decoder.cjs'),wire=require('./wire.cjs'),L=require('./lang.cjs')
 const windows=process.platform==='win32'
 const NULLS=30
 
 function timing({w,h,line,stdout}){
  const rate=line.match(/, ([\d.]+)(k?) fps/)
  const stamps=stdout.trim().split(/\r?\n/).map(s=>{const m=s.match(/^(-?\d+) (\d+)\/(\d+)$/);return m?m[1]*m[2]/m[3]:NaN})
- if(!rate||!stamps.every(Number.isFinite))throw Error('Não foi possível ler o fps do vídeo.')
+ if(!rate||!stamps.every(Number.isFinite))throw Error(L('Não foi possível ler o fps do vídeo.','Could not read the video fps.'))
  let fps=rate[1]*(rate[2]?1000:1)
  // FFmpeg prints two decimals: 29.97 stands for 30000/1001.
  const ntsc=Math.round(fps)*1000/1001
  if(Math.abs(fps-ntsc)<.006)fps=ntsc
  let times=stamps.map(t=>t-stamps[0])
- if(times.some((t,i)=>i&&t<=times[i-1]))throw Error('O vídeo tem tempos fora de ordem.')
+ if(times.some((t,i)=>i&&t<=times[i-1]))throw Error(L('O vídeo tem tempos fora de ordem.','The video has out of order timestamps.'))
  // Constant rate with rounded container timestamps: use the exact frame grid.
  if(times.every((t,i)=>Math.abs(t*fps-i)<.25))times=times.map((_,i)=>i/fps)
  return {w,h,fps,times}
@@ -47,9 +47,9 @@ const product=(A,B)=>[0,1,2].flatMap(r=>[0,1,2].map(c=>[0,1,2].reduce((s,k)=>s+A
 // The JSON of follow.cjs has to belong to the same video and the same camera scene.
 function checked(o,d,info){
  const frame=f=>f===null||f&&vector(f.t,3)&&(f.R===null||f.R===undefined||vector(f.R,9))&&vector(f.box,4)
- if(!o||!(o.f>0)||!Array.isArray(o.objects)||!o.objects.every(j=>j&&typeof j.name==='string'&&Array.isArray(j.frames)&&j.frames.every(frame)))throw Error('O JSON dos objetos está danificado.')
- if(o.objects.some(j=>j.frames.length!==info.times.length))throw Error('Os objetos são de outro vídeo.')
- if(o.camera!==(d?'tracked':'still')||d&&(Math.abs(o.f-d.f)>1e-6||o.width!==(d.width||480)||o.height!==(d.height||270)))throw Error('Os objetos são de outro rastreio da câmera. Rastreie os objetos de novo.')
+ if(!o||!(o.f>0)||!Array.isArray(o.objects)||!o.objects.every(j=>j&&typeof j.name==='string'&&Array.isArray(j.frames)&&j.frames.every(frame)))throw Error(L('O JSON dos objetos está danificado.','The objects JSON is damaged.'))
+ if(o.objects.some(j=>j.frames.length!==info.times.length))throw Error(L('Os objetos são de outro vídeo.','The objects belong to another video.'))
+ if(o.camera!==(d?'tracked':'still')||d&&(Math.abs(o.f-d.f)>1e-6||o.width!==(d.width||480)||o.height!==(d.height||270)))throw Error(L('Os objetos são de outro rastreio da câmera. Rastreie os objetos de novo.','The objects belong to another camera track. Track the objects again.'))
  return o.objects
 }
 // What every exporter needs: checked inputs, the same chosen points, the scale and the camera that sets the frame.
@@ -57,29 +57,29 @@ function checked(o,d,info){
 function prepare(d,info,o,limit){
  const objects=o===undefined?[]:checked(o,d,info),still=!d
  if(still){
-  if(!o.empty&&!objects.some(j=>j.frames.some(Boolean)))throw Error('Nenhum objeto foi medido.')
+  if(!o.empty&&!objects.some(j=>j.frames.some(Boolean)))throw Error(L('Nenhum objeto foi medido.','No object was measured.'))
   d={f:o.f,width:o.width,height:o.height,cloud:[],frames:info.times.map(()=>({C:[0,0,0],R:[1,0,0,0,1,0,0,0,1]}))}
  }
- if(!d||!Array.isArray(d.cloud)||!Array.isArray(d.frames)||!(d.f>0))throw Error('Este JSON não é do modo câmera 3D.')
- if(!d.cloud.every(p=>vector(p,3))||!d.frames.every(p=>p===null||p&&vector(p.C,3)&&vector(p.R,9)))throw Error('O JSON da câmera está danificado.')
+ if(!d||!Array.isArray(d.cloud)||!Array.isArray(d.frames)||!(d.f>0))throw Error(L('Este JSON não é do modo câmera 3D.','This JSON is not from the 3D camera mode.'))
+ if(!d.cloud.every(p=>vector(p,3))||!d.frames.every(p=>p===null||p&&vector(p.C,3)&&vector(p.R,9)))throw Error(L('O JSON da câmera está danificado.','The camera JSON is damaged.'))
  const {w,fps,h,times}=info
- if(d.frames.length!==times.length)throw Error('O vídeo tem '+times.length+' quadros e o JSON tem '+d.frames.length+'. Escolha o vídeo que foi analisado.')
+ if(d.frames.length!==times.length)throw Error(L('O vídeo tem '+times.length+' quadros e o JSON tem '+d.frames.length+'. Escolha o vídeo que foi analisado.','The video has '+times.length+' frames and the JSON has '+d.frames.length+'. Choose the video that was analyzed.'))
  // Files from Build 5 have no size: they were always squeezed into 480 x 270.
  const {width:W=480,height:H=270}=d
- if(!(W>0&&H>0)||Math.abs(w*H/(h*W)-1)>.004)throw Error('A análise foi feita em outro formato de imagem. Analise o vídeo de novo.')
+ if(!(W>0&&H>0)||Math.abs(w*H/(h*W)-1)>.004)throw Error(L('A análise foi feita em outro formato de imagem. Analise o vídeo de novo.','The analysis was made with another picture shape. Analyze the video again.'))
  const duration=times.at(-1)+1/fps
  limit?.(duration)
  const measured=d.frames.flatMap((p,i)=>p?[i]:[])
- if(!measured.length)throw Error('O JSON não tem nenhum quadro com câmera medida.')
+ if(!measured.length)throw Error(L('O JSON não tem nenhum quadro com câmera medida.','The JSON has no frame with a measured camera.'))
  // seen: first and last frame of each point in long shots. Otherwise every point is always visible.
  const {seen}=d
- if(seen!==undefined&&!(Array.isArray(seen)&&seen.length===d.cloud.length&&seen.every(s=>vector(s,2))))throw Error('O JSON da câmera está danificado.')
+ if(seen!==undefined&&!(Array.isArray(seen)&&seen.length===d.cloud.length&&seen.every(s=>vector(s,2))))throw Error(L('O JSON da câmera está danificado.','The camera JSON is damaged.'))
  const spot=(p,i)=>{const [x,y,z]=local(d.frames[i],p.X);return {...p,x:x/z,y:y/z,z}}
  const points=d.cloud.flatMap((X,j)=>{
   const at=seen?measured.filter(i=>i>=seen[j][0]&&i<=seen[j][1]):measured
   return at.length&&at.every(i=>local(d.frames[i],X)[2]>0)?[{...spot({X},at[0]),at}]:[]
  })
- if(!points.length&&!still)throw Error('A nuvem não tem pontos utilizáveis.')
+ if(!points.length&&!still)throw Error(L('A nuvem não tem pontos utilizáveis.','The cloud has no usable points.'))
  // The scale is relative. The first measured camera takes the default After Effects position and the median
  // point it sees lands on the comp center, so new 3D layers appear inside the scene at 100%.
  // Deep scenes shrink further: the far end (95%) stays within 1.25 times the zoom distance.
@@ -128,7 +128,7 @@ const origin=({C,R},t)=>[0,1,2].map(k=>C[k]+R[k]*t[0]+R[3+k]*t[1]+R[6+k]*t[2])
 // wireframe: also the mesh of each solid, as shape layers on its null.
 function scene(d,info,video,o,wireframe){
  const {w,h,fps,times}=info
- const P=prepare(d,info,o,duration=>{if(!(fps>=1&&fps<=99&&w<=30000&&duration<=10800))throw Error('O After não aceita este fps, tamanho ou duração.')})
+ const P=prepare(d,info,o,duration=>{if(!(fps>=1&&fps<=99&&w<=30000&&duration<=10800))throw Error(L('O After não aceita este fps, tamanho ou duração.','After Effects does not accept this fps, size or duration.'))})
  const {still,duration,measured,start,zoom,scale,chosen,within}=P
  d=P.d
  const world=X=>{const [x,y,z]=local(start,X);return [w/2+scale*x,h/2+scale*y,scale*z-zoom]}
@@ -189,7 +189,7 @@ function matrix(v){
   product([Math.cos(b),0,Math.sin(b),0,1,0,-Math.sin(b),0,Math.cos(b)],[Math.cos(c),-Math.sin(c),0,Math.sin(c),Math.cos(c),0,0,0,1]))
 }
 // Added to the script only when there are objects.
-const OBJECTS=`        for(var j=d.objects.length-1;j>=0;j--){
+const OBJECTS=()=>`        for(var j=d.objects.length-1;j>=0;j--){
             var obj=d.objects[j], item=comp.layers.addNull(d.duration);
             item.threeDLayer=true;
             item.name=obj.name;
@@ -204,7 +204,7 @@ const OBJECTS=`        for(var j=d.objects.length-1;j>=0;j--){
                     prop.setInterpolationTypeAtKey(set.holds[h],KeyframeInterpolationType.LINEAR,KeyframeInterpolationType.HOLD);
             }
             for(var m=0;m<obj.gaps.length;m++){
-                var lost=new MarkerValue("sem medida");
+                var lost=new MarkerValue("${L('sem medida','not measured')}");
                 lost.duration=obj.gaps[m].end-obj.gaps[m].start;
                 item.property("ADBE Marker").setValueAtTime(obj.gaps[m].start,lost);
             }
@@ -213,29 +213,29 @@ const OBJECTS=`        for(var j=d.objects.length-1;j>=0;j--){
 
 // Added only when there is a depth map: the PNG sequence right above the video, switched off.
 // Scripting has no "Preserve RGB" switch, so with colour management on the user is told to set it.
-const DEPTH=`        var depthFile=new File(d.depth.first);
-        if(!depthFile.exists) depthFile=File.openDialog("MOV.3D - Escolha o primeiro quadro da profundidade (cancele para seguir sem ela)");
+const DEPTH=()=>`        var depthFile=new File(d.depth.first);
+        if(!depthFile.exists) depthFile=File.openDialog("${L('MOV.3D - Escolha o primeiro quadro da profundidade (cancele para seguir sem ela)','MOV.3D - Choose the first depth frame (cancel to go on without it)')}");
         if(depthFile) try {
             var options=new ImportOptions(depthFile);
             options.sequence=true;
             options.forceAlphabetical=false;
             var maps=proj.importFile(options);
             maps.mainSource.conformFrameRate=d.depth.fps;
-            maps.name="MOV3D Profundidade";
+            maps.name="${L('MOV3D Profundidade','MOV3D Depth')}";
             var mapLayer=comp.layers.add(maps);
             mapLayer.startTime=0;
-            mapLayer.name="MOV3D Profundidade";
+            mapLayer.name="${L('MOV3D Profundidade','MOV3D Depth')}";
             mapLayer.enabled=false;
             if(proj.bitsPerChannel<16) proj.bitsPerChannel=16;
             if((proj.workingSpace && proj.workingSpace!=="") || proj.linearizeWorkingSpace)
-                alert("MOV.3D: em Interpretar material > Cor, marque Preservar RGB na sequ\\u00eancia de profundidade.");
-        } catch(e) { alert("MOV.3D: n\\u00e3o foi poss\\u00edvel importar a profundidade. O resto foi criado."); }
+                alert("${L('MOV.3D: em Interpretar material > Cor, marque Preservar RGB na sequ\\u00eancia de profundidade.','MOV.3D: in Interpret Footage > Color, turn on Preserve RGB for the depth sequence.')}");
+        } catch(e) { alert("${L('MOV.3D: n\\u00e3o foi poss\\u00edvel importar a profundidade. O resto foi criado.','MOV.3D: could not import the depth map. Everything else was created.')}"); }
 `
 
 // ExtendScript is ES3. The payload is ASCII, so the file encoding does not matter.
-const JSX=`(function(d){
+const JSX=()=>`(function(d){
     var file=new File(d.video);
-    if(!file.exists) file=File.openDialog("MOV.3D - Escolha o v\\u00eddeo original");
+    if(!file.exists) file=File.openDialog("${L('MOV.3D - Escolha o v\\u00eddeo original','MOV.3D - Choose the original video')}");
     if(!file) return;
     app.beginUndoGroup("MOV.3D");
     try {
@@ -246,7 +246,7 @@ const JSX=`(function(d){
         for(var i=d.points.length-1;i>=0;i--){
             var layer=comp.layers.addNull(d.duration);
             layer.threeDLayer=true;
-            layer.name="Ponto "+(i<9?"0":"")+(i+1);
+            layer.name="${L('Ponto','Point')} "+(i<9?"0":"")+(i+1);
             layer.property("ADBE Transform Group").property("ADBE Position").setValue(d.points[i]);
         }
         var cam=comp.layers.addCamera("MOV.3D Camera",[d.w/2,d.h/2]);
@@ -257,7 +257,7 @@ const JSX=`(function(d){
         props[1].setValuesAtTimes(d.times,d.rot);
         cam.property("ADBE Camera Options Group").property("ADBE Camera Zoom").setValue(d.zoom);
         for(var g=0;g<d.gaps.length;g++){
-            var gap=d.gaps[g], mark=new MarkerValue("sem medida");
+            var gap=d.gaps[g], mark=new MarkerValue("${L('sem medida','not measured')}");
             mark.duration=gap.end-gap.start;
             cam.property("ADBE Marker").setValueAtTime(gap.start,mark);
             for(var k=0;k<props.length && gap.key;k++)
@@ -270,21 +270,22 @@ const JSX=`(function(d){
 function script(data){
  const payload=JSON.stringify(data).replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
  // The label line only for points, so scripts of plain objects stay as they were.
- const block=data.objects?.some(o=>o.label)?OBJECTS.replace('item.name=obj.name;\n',m=>m+'            if(obj.label) item.label=obj.label;\n'):OBJECTS
+ const objects=OBJECTS(),block=data.objects?.some(o=>o.label)?objects.replace('item.name=obj.name;\n',m=>m+'            if(obj.label) item.label=obj.label;\n'):objects
  // Predicted positions and wireframes: added only when present, so other scripts stay as they were.
  let body=block
  const extra=text=>body=body.replace('            for(var m=0;m<obj.gaps.length;m++){',m=>text+m)
  if(data.objects?.some(o=>o.guesses))extra(`            for(var q=0;obj.guesses && q<obj.guesses.length;q++){
-                var guess=new MarkerValue("posi\\u00e7\\u00e3o estimada");
+                var guess=new MarkerValue("${L('posi\\u00e7\\u00e3o estimada','estimated position')}");
                 guess.duration=obj.guesses[q].end-obj.guesses[q].start;
                 item.property("ADBE Marker").setValueAtTime(obj.guesses[q].start,guess);
             }
 `)
  const wired=data.objects?.some(o=>o.wire)
  if(wired)extra('            for(var w=0;obj.wire && w<obj.wire.length;w++) wireframe(comp,item,obj.name,obj.wire[w]);\n')
- let code=data.objects?JSX.replace('        var cam=',()=>body+'        var cam='):JSX
+ const jsx=JSX(),depth=DEPTH()
+ let code=data.objects?jsx.replace('        var cam=',()=>body+'        var cam='):jsx
  if(wired)code=code.replace('(function(d){\n',m=>m+wire.jsx)
- if(data.depth)code=code.replace('comp.layers.add(footage).locked=true;\n',m=>m+(data.depth.start?DEPTH.replace('startTime=0;','startTime=d.depth.start;'):DEPTH))
+ if(data.depth)code=code.replace('comp.layers.add(footage).locked=true;\n',m=>m+(data.depth.start?depth.replace('startTime=0;','startTime=d.depth.start;'):depth))
  return code.replace('PAYLOAD',()=>payload)
 }
 // ExtendScript decodes % sequences in paths.
@@ -333,10 +334,10 @@ const runs=list=>list.reduce((r,i)=>{if(r.length&&r.at(-1)[1]===i-1)r.at(-1)[1]=
 function command(tool,ext,build,[json,video,out,objects,depth]){
  const still=json==='-'
  if(objects==='-')objects=undefined
- if(!json||!video||!out?.toLowerCase().endsWith(ext)||still&&!objects&&!(depth&&ext==='.jsx'))throw Error('Uso: node '+tool+'.cjs resultado.json video.mp4 novo'+ext+' [objetos.json]')
+ if(!json||!video||!out?.toLowerCase().endsWith(ext)||still&&!objects&&!(depth&&ext==='.jsx'))throw Error(L('Uso: node '+tool+'.cjs resultado.json video.mp4 novo'+ext+' [objetos.json]','Usage: node '+tool+'.cjs result.json video.mp4 new'+ext+' [objects.json]'))
  ;[video,out]=[video,out].map(p=>path.resolve(p))
- if(fs.existsSync(out))throw Error('O arquivo já existe. Escolha outro nome.')
- const read=file=>{try{return JSON.parse(fs.readFileSync(path.resolve(file),'utf8'))}catch{throw Error('Não foi possível ler o JSON.')}}
+ if(fs.existsSync(out))throw Error(L('O arquivo já existe. Escolha outro nome.','The file already exists. Choose another name.'))
+ const read=file=>{try{return JSON.parse(fs.readFileSync(path.resolve(file),'utf8'))}catch{throw Error(L('Não foi possível ler o JSON.','Could not read the JSON.'))}}
  const d=still?null:read(json),o=objects?read(objects):undefined
  const {text,data}=build(d,probe(video),video,o,depth)
  fs.writeFileSync(out,text,{flag:'wx'})
@@ -350,14 +351,14 @@ function mapsOf(folder,info){
   // A map of a stretch of the video starts at the time of its first frame.
   if((got.from===undefined?got.frames!==info.times.length:from+got.frames>info.times.length)||got.width!==info.w||got.height!==info.h||!fs.existsSync(got.first))throw Error()
   return {first:link(got.first),fps:info.fps,...from&&{start:info.times[from]}}
- }catch{console.error('A profundidade ficou de fora: a pasta está incompleta ou é de outro vídeo.')}
+ }catch{console.error(L('A profundidade ficou de fora: a pasta está incompleta ou é de outro vídeo.','Depth was left out: the folder is incomplete or belongs to another video.'))}
 }
 // MOV3D_WIREFRAME=1, set by the app: the objects also take their wireframe to After.
 const run=(...args)=>command('after','.jsx',(d,info,video,o,depth)=>{
  const maps=depth&&mapsOf(depth,info)
  // The depth map alone: the video, the map and a camera that stands still.
  if(!d&&!o){
-  if(!maps)throw Error('Não há nada para exportar.')
+  if(!maps)throw Error(L('Não há nada para exportar.','There is nothing to export.'))
   o={empty:true,camera:'still',f:.9*Math.max(info.w,info.h),width:info.w,height:info.h,objects:[]}
  }
  const data=scene(d,info,link(video),o,process.env.MOV3D_WIREFRAME==='1')

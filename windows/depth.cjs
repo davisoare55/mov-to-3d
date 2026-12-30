@@ -5,7 +5,7 @@
 // the frame it repeats and is not shown to the network.
 // Window and alignment follow DepthAnything/Video-Depth-Anything (video_depth.py, util.py), Apache 2.0.
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib'),{spawnSync}=require('node:child_process')
-const stretch=require('./range.cjs'),{repeats}=require('./repeat.cjs')
+const stretch=require('./range.cjs'),{repeats}=require('./repeat.cjs'),L=require('./lang.cjs')
 const home=process.env.MOV3D_AI||__dirname
 const WINDOW=32,STEP=22,BLEND=8,KEYS=[0,12,24,25,26,27,28,29,30,31]
 // Short side of the model input. Video memory grows with the pixels (MiB per pixel, measured on a RTX 3060).
@@ -235,7 +235,8 @@ function plans(w,h,quality,card,free){
  const fits=card?all.filter(p=>free===null||p.size[0]*p.size[1]*NEED<free-300):[]
  return [...fits,{quality:'rapida',size:modelSize(w,h,SHORT.rapida),gpu:false}]
 }
-const WARN={rapida:'Pouca memória na placa de vídeo: usando a qualidade rápida.',cpu:'Placa de vídeo indisponível ou sem memória: usando o processador (mais demorado).'}
+const WARN={get rapida(){return L('Pouca memória na placa de vídeo: usando a qualidade rápida.','Low graphics card memory: using fast quality.')},get cpu(){return L('Placa de vídeo indisponível ou sem memória: usando o processador (mais demorado).','Graphics card unavailable or out of memory: using the processor (slower).')}}
+const canceled=()=>L('Cancelado.','Canceled.')
 
 // What the app and the exporters get from a folder made here. from: the video frame of the first PNG, of a stretch.
 function layer(dir){
@@ -256,7 +257,7 @@ async function run(video,out,quality,deps){
  const {info,open,say=()=>{},stop=()=>false,range=null}=deps
  const {w,h,fps,times}=info
  const [first,end]=range||[0,times.length-1],total=end-first+1
- if(range&&!(end<times.length))throw fail('Trecho inválido: o vídeo tem '+times.length+' quadros.')
+ if(range&&!(end<times.length))throw fail(L('Trecho inválido: o vídeo tem '+times.length+' quadros.','Invalid range: the video has '+times.length+' frames.'))
  // Nothing after the stretch is decoded; what comes before it is only read past.
  const decode=!range?deps.decode:async function*(size){
   let i=0
@@ -266,17 +267,17 @@ async function run(video,out,quality,deps){
   }
  }
  out=path.resolve(out)
- if(fs.existsSync(out))throw fail('A pasta de saída já existe: '+out)
+ if(fs.existsSync(out))throw fail(L('A pasta de saída já existe: ','The output folder already exists: ')+out)
  fs.mkdirSync(path.dirname(out),{recursive:true})
  leftovers(out)
  const list=plans(w,h,quality,deps.card,deps.free??null)
  // PNGs of natural depth take about half of their raw size; the maps in between stay at model size.
  const need=total*(w*h*2*.6+list[0].size[0]*list[0].size[1]*4)+200e6
  const disk=fs.statfsSync(path.dirname(out))
- if(disk.bavail*disk.bsize<need)throw fail('Falta espaço em disco: são precisos cerca de '+Math.ceil(need/1e9)+' GB.')
+ if(disk.bavail*disk.bsize<need)throw fail(L('Falta espaço em disco: são precisos cerca de '+Math.ceil(need/1e9)+' GB.','Not enough disk space: about '+Math.ceil(need/1e9)+' GB are needed.'))
  const temp=out+'.parcial-'+process.pid,pictures=path.join(temp,'png'),low=path.join(temp,'low.bin')
  const remove=()=>fs.rmSync(temp,{recursive:true,force:true})
- const check=()=>{if(stop())throw fail('Cancelado.')}
+ const check=()=>{if(stop())throw fail(canceled())}
  const quit=()=>{try{remove()}catch{}process.exit(1)}
  const signals=['SIGINT','SIGTERM','SIGHUP']
  signals.forEach(s=>process.once(s,quit))
@@ -294,7 +295,7 @@ async function run(video,out,quality,deps){
    const pictures=async function*(){for await(const rgb of decode(plan.size)){const i=same.length,j=own(rgb);same.push(j);if(j===i){distinct.push(i);yield rgb}}}
    const file=fs.openSync(low,'w')
    let net,checked=!plan.gpu
-   const bad=()=>{throw fail('A placa de vídeo devolveu valores errados.')}
+   const bad=()=>{throw fail(L('A placa de vídeo devolveu valores errados.','The graphics card returned wrong values.'))}
    try{
     net=await open(plan)
     const infer=async(data,W,H)=>{
@@ -318,11 +319,11 @@ async function run(video,out,quality,deps){
     if(count&&distinct.at(-1)<same.length-1)say({step:'depth',frame:same.length,total})
     break
    }catch(e){
-    if(e.message==='Cancelado.'||k+1>=list.length)throw e
+    if(e.message===canceled()||k+1>=list.length)throw e
     say({warning:list[k+1].gpu?WARN.rapida:WARN.cpu,detail:e.message})
    }finally{fs.closeSync(file);await net?.close?.()}
   }
-  if(!count)throw fail('Não foi possível ler o vídeo.')
+  if(!count)throw fail(L('Não foi possível ler o vídeo.','Could not read the video.'))
   const [mw,mh]=plan.size,n=mw*mh,map=new Float32Array(n),bytes=Buffer.from(map.buffer)
   const file=fs.openSync(low,'r')
   try{
@@ -354,11 +355,11 @@ async function run(video,out,quality,deps){
     }
    }finally{await Promise.all(busy);await small.return?.()}
    if(broken)throw broken
-   if(i!==frames)throw fail('O vídeo mudou durante a leitura.')
+   if(i!==frames)throw fail(L('O vídeo mudou durante a leitura.','The video changed while it was being read.'))
    const data={version:1,width:w,height:h,fps,frames,near:'white',min,max,quality:plan.quality,model:plan.size,cuts,...range&&{first}}
    fs.writeFileSync(path.join(pictures,'depth.json'),JSON.stringify(data))
    check()
-   if(fs.existsSync(out))throw fail('A pasta de saída já existe: '+out)
+   if(fs.existsSync(out))throw fail(L('A pasta de saída já existe: ','The output folder already exists: ')+out)
    fs.renameSync(pictures,out)
    return data
   }finally{fs.closeSync(file)}
@@ -368,9 +369,9 @@ async function run(video,out,quality,deps){
 async function main(){
  const [,,video,out,asked='rapida']=process.argv
  const quality=asked.replace('á','a')
- if(!out||!SHORT[quality])throw fail('Uso: depth.cjs <video> <pasta-de-saida> [rapida|alta]')
+ if(!out||!SHORT[quality])throw fail(L('Uso: depth.cjs <video> <pasta-de-saida> [rapida|alta]','Usage: depth.cjs <video> <output-folder> [rapida|alta]'))
  const file=modelFile()
- if(!file)throw fail('Falta o modelo de profundidade (depth.onnx). Baixe o complemento de profundidade.',NO_MODEL)
+ if(!file)throw fail(L('Falta o modelo de profundidade (depth.onnx). Baixe o complemento de profundidade.','The depth model (depth.onnx) is missing. Download the depth add-on.'),NO_MODEL)
  const input=path.resolve(video),decoder=require('./decoder.cjs'),{probe}=require('./after.cjs'),info=probe(input)
  const card=require('./ai.cjs').card()
  let last=0

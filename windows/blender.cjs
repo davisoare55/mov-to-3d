@@ -1,7 +1,7 @@
 // Export the camera mode JSON as a Python script for Blender 4.2 or newer: a new scene, never the open one.
 // Usage: node blender.cjs result.json|- video.mp4 new.py [objects.json]
 // Ideas from the Blender export of davisoare55/mov-to-3d (branch windows-build6, windows/video.cjs), GPL-3.0.
-const {model,runs,product,command}=require('./after.cjs')
+const {model,runs,product,command}=require('./after.cjs'),L=require('./lang.cjs')
 const AROUND=32
 
 // Camera axes (x right, y down, z forward) to Blender's Z up: (x, z, -y). A Blender camera looks down its own -Z.
@@ -42,7 +42,7 @@ function scene(d,info,video,o){
  const holds=frames=>frames.filter((i,n)=>n+1<frames.length&&frames[n+1]>i+1).map(i=>at[i])
  // [frame, shown] each time it changes.
  const shown=list=>{const on=new Set(list);return at.flatMap((f,i)=>!i||on.has(i)!==on.has(i-1)?[[f,on.has(i)]]:[])}
- const gaps=missing=>runs(missing).map(([a,b])=>({frame:at[a],name:'sem medida '+Math.round(at[a])+(b>a?'-'+Math.round(at[b]):'')}))
+ const gaps=missing=>runs(missing).map(([a,b])=>({frame:at[a],name:L('sem medida','not measured')+' '+Math.round(at[a])+(b>a?'-'+Math.round(at[b]):'')}))
  const camera={frames:m.camera.map(k=>at[k.i]),P:m.camera.map(k=>up(k.P)),R:m.camera.map(k=>product(UP,product(k.A,LENS))),holds:holds(m.camera.map(k=>k.i)),
   lens:36*m.f/Math.max(m.W,m.H)}
  if(m.still)camera.holds=[]
@@ -55,8 +55,8 @@ function scene(d,info,video,o){
  })
  return {w,h,fps,video,end:Math.max(1,Math.ceil(at[total-1])),camera,points:m.points.map(up),objects,markers:m.still?[]:gaps(m.missing)}
 }
-const CODE=`# MOV.3D para Blender 4.2 ou mais novo: abra em Scripting > Abrir e clique em Executar.
-# Cria uma cena nova, sem mexer na que estiver aberta.
+const CODE=()=>`# ${L('MOV.3D para Blender 4.2 ou mais novo: abra em Scripting > Abrir e clique em Executar.','MOV.3D for Blender 4.2 or newer: open it with Scripting > Open and click Run Script.')}
+# ${L('Cria uma cena nova, sem mexer na que estiver aberta.','It creates a new scene and leaves the open one alone.')}
 import json
 import math
 import os
@@ -142,7 +142,7 @@ if os.path.isfile(D["video"]):
     back.display_depth, back.frame_method = "BACK", "STRETCH"
     data.show_background_images = True
 else:
-    print("MOV.3D: video nao encontrado, escolha-o na camera (Imagens de fundo):", D["video"])
+    print("${L('MOV.3D: video nao encontrado, escolha-o na camera (Imagens de fundo):','MOV.3D: video not found, choose it in the camera (Background Images):')}", D["video"])
 camera = add("MOV.3D Camera", data)
 scene.camera = camera
 C = D["camera"]
@@ -151,10 +151,10 @@ smooth(camera, C["holds"])
 for gap in D["markers"]:
     scene.timeline_markers.new(gap["name"], frame=int(round(gap["frame"])))
 
-points = bpy.data.collections.new("MOV.3D Pontos")
+points = bpy.data.collections.new("${L('MOV.3D Pontos','MOV.3D Points')}")
 scene.collection.children.link(points)
 for n, place in enumerate(D["points"], 1):
-    ob = add("Ponto %02d" % n, group=points)
+    ob = add("${L('Ponto','Point')} %02d" % n, group=points)
     ob.location = place
     ob.empty_display_size = 0.15
 
@@ -166,10 +166,10 @@ for item in D["objects"]:
     show(empty, item["shown"], True)
     smooth(empty, item["holds"])
     if item["mesh"]:
-        mesh = bpy.data.meshes.new(item["name"] + " malha")
+        mesh = bpy.data.meshes.new(item["name"] + " ${L('malha','mesh')}")
         mesh.from_pydata(item["mesh"]["verts"], [], item["mesh"]["faces"])
         mesh.update()
-        shape = add(item["name"] + " malha", mesh)
+        shape = add(item["name"] + " ${L('malha','mesh')}", mesh)
         shape.parent = empty
         shape.display_type = "WIRE"
         shape.hide_render = True
@@ -183,7 +183,7 @@ if bpy.context.window:
 // The payload is ASCII without apostrophes, so names and paths cannot break out of the Python string.
 function script(data){
  const payload=JSON.stringify(data).replace(/'|[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
- return CODE.replace('PAYLOAD',()=>payload)
+ return CODE().replace('PAYLOAD',()=>payload)
 }
 const run=(...args)=>command('blender','.py',(d,info,video,o)=>{
  const data=scene(d,info,video.replace(/\\/g,'/'),o)

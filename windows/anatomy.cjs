@@ -1,7 +1,7 @@
 // node anatomy.cjs <video> <camera.json|-> <request.json> <result.json>
 // Hands, faces and bodies through the whole video, with MediaPipe's networks. request: {"parts":[..],"people":2}
 const fs=require('node:fs'),path=require('node:path')
-const G=require('./bodymath.cjs'),ai=require('./ai.cjs'),decode=require('./decoder.cjs'),open=require('./frames.cjs'),range=require('./range.cjs'),{depth}=require('./follow.cjs')
+const G=require('./bodymath.cjs'),ai=require('./ai.cjs'),decode=require('./decoder.cjs'),open=require('./frames.cjs'),range=require('./range.cjs'),{depth}=require('./follow.cjs'),L=require('./lang.cjs')
 const round=(v,k=1e5)=>Math.round(v*k)/k
 const mean=v=>v.reduce((a,b)=>a+b,0)/v.length
 const extent=p=>{const x=p.map(q=>q[0]),y=p.map(q=>q[1]);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)]}
@@ -218,9 +218,14 @@ function people(pieces,most){
 
 const FINGERS=['polegar','indicador','médio','anelar','mínimo']
 const HAND_LABELS=['Pulso',...FINGERS.flatMap(f=>['base','1ª junta','2ª junta','ponta'].map(p=>'Dedo '+f+': '+p))]
+const HAND_ENGLISH=['Wrist',...['Thumb','Index finger','Middle finger','Ring finger','Pinky'].flatMap(f=>['base','joint 1','joint 2','tip'].map(p=>f+': '+p))]
 const BODY_LABELS='Nariz,Olho esquerdo (dentro),Olho esquerdo,Olho esquerdo (fora),Olho direito (dentro),Olho direito,Olho direito (fora),Orelha esquerda,Orelha direita,Boca (esquerda),Boca (direita),Ombro esquerdo,Ombro direito,Cotovelo esquerdo,Cotovelo direito,Pulso esquerdo,Pulso direito,Mindinho esquerdo,Mindinho direito,Indicador esquerdo,Indicador direito,Polegar esquerdo,Polegar direito,Quadril esquerdo,Quadril direito,Joelho esquerdo,Joelho direito,Tornozelo esquerdo,Tornozelo direito,Calcanhar esquerdo,Calcanhar direito,Pé esquerdo,Pé direito'.split(',')
+const BODY_ENGLISH='Nose,Left eye (inner),Left eye,Left eye (outer),Right eye (inner),Right eye,Right eye (outer),Left ear,Right ear,Mouth (left),Mouth (right),Left shoulder,Right shoulder,Left elbow,Right elbow,Left wrist,Right wrist,Left pinky,Right pinky,Left index,Right index,Left thumb,Right thumb,Left hip,Right hip,Left knee,Right knee,Left ankle,Right ankle,Left heel,Right heel,Left foot,Right foot'.split(',')
+const FACE_ENGLISH={1:'Nose',4:'Nose tip',13:'Upper lip',14:'Lower lip',33:'Right eye (outer)',133:'Right eye (inner)',152:'Chin',151:'Forehead',263:'Left eye (outer)',362:'Left eye (inner)',468:'Right iris',473:'Left iris'}
 const FACE_NAMES={1:'Nariz',4:'Ponta do nariz',13:'Lábio superior',14:'Lábio inferior',33:'Olho direito (fora)',133:'Olho direito (dentro)',152:'Queixo',151:'Testa',263:'Olho esquerdo (fora)',362:'Olho esquerdo (dentro)',468:'Íris direita',473:'Íris esquerda'}
 const FACE_LABELS=Array.from({length:478},(_,i)=>FACE_NAMES[i]||'Rosto '+i)
+const FACE_LABELS_ENGLISH=Array.from({length:478},(_,i)=>FACE_ENGLISH[i]||'Face '+i)
+const labels=kind=>kind==='hand'?L(HAND_LABELS,HAND_ENGLISH):kind==='face'?L(FACE_LABELS,FACE_LABELS_ENGLISH):L(BODY_LABELS,BODY_ENGLISH)
 const chain=(s,closed)=>{const v=s.split(' ').map(Number);return v.slice(1).map((b,i)=>[v[i],b]).concat(closed?[[v.at(-1),v[0]]]:[])}
 const LINKS={
  hand:['0 1 2 3 4','0 5 6 7 8','9 10 11 12','13 14 15 16','0 17 18 19 20','5 9 13 17'].flatMap(s=>chain(s)),
@@ -235,6 +240,11 @@ const POINTS={
  hand:[['pulso',[0]],['palma',[0,5,9,13,17]],...FINGERS.map((f,i)=>['ponta do '+f,[4*i+4]])],
  body:[...[[11,'Ombro'],[13,'Cotovelo'],[15,'Pulso'],[23,'Quadril'],[25,'Joelho'],[27,'Tornozelo']].flatMap(([i,n])=>[[n+' esquerdo',[i]],[n+' direito',[i+1]]]),['Centro do peito',[11,12]]]
 }
+// The names above are also how the code knows each anchor; in English they are only translated on the way out.
+const ENGLISH={Cabeça:'Head',Nariz:'Nose','Olho esquerdo':'Left eye','Olho direito':'Right eye',Boca:'Mouth',Queixo:'Chin',Testa:'Forehead',pulso:'wrist',palma:'palm','Centro do peito':'Chest center',
+ ...Object.fromEntries(['thumb','index','middle','ring','pinky'].map((f,i)=>['ponta do '+FINGERS[i],f+' tip'])),
+ ...Object.fromEntries([['Ombro','shoulder'],['Cotovelo','elbow'],['Pulso','wrist'],['Quadril','hip'],['Joelho','knee'],['Tornozelo','ankle']].flatMap(([pt,en])=>[[pt+' esquerdo','Left '+en],[pt+' direito','Right '+en]]))}
+const say=label=>L(label,ENGLISH[label])
 const V0={hand:.015,face:.01,body:.008}
 
 // Jitter is taken out of each point by itself: a finger moves while the palm rests.
@@ -324,9 +334,9 @@ function entry(kind,id,total,size,grid,cam,unit,name,anchorName){
  }
  const ray=(x,y,Z)=>[(x-cam.cx)*Z/cam.f,(y-cam.cy)*Z/cam.f,Z]
  const anchors=[]
- if(kind==='face')anchors.push(anchor(anchorName('Cabeça'),'full',(v,m,t)=>({t:m.pose.t,R:t.R,error:m.pose.error*scale})))
+ if(kind==='face')anchors.push(anchor(anchorName(say('Cabeça')),'full',(v,m,t)=>({t:m.pose.t,R:t.R,error:m.pose.error*scale})))
  for(const [label,use,out] of POINTS[kind]){
-  anchors.push(anchor(anchorName(label),'none',(v,m)=>{
+  anchors.push(anchor(anchorName(say(label)),'none',(v,m)=>{
    if(!use.every(k=>seen(v,k)))return null
    let x=mean(use.map(k=>v.pts[k][0])),y=mean(use.map(k=>v.pts[k][1])),Z=m.Z
    if(label==='Centro do peito'){
@@ -343,20 +353,20 @@ function entry(kind,id,total,size,grid,cam,unit,name,anchorName){
    return {t:ray(x,y,Z)}
   }))
  }
- return {track:{name,kind,side:kind==='hand'?id.side:null,person:id.person,labels:kind==='hand'?HAND_LABELS:kind==='face'?FACE_LABELS:BODY_LABELS,links:LINKS[kind],frames:track},anchors:anchors.filter(Boolean),measured}
+ return {track:{name,kind,side:kind==='hand'?id.side:null,person:id.person,labels:labels(kind),links:LINKS[kind],frames:track},anchors:anchors.filter(Boolean),measured}
 }
 
 // The whole work on one video. say(part,step,frame,total) reports progress.
 async function run(input,camera,request,say){
  const wanted={hands:'hand',face:'face',body:'body'},asked=(request.parts||Object.keys(wanted)).map(p=>wanted[p]).filter(Boolean)
- if(!asked.length)throw Error('Nenhuma parte pedida.')
+ if(!asked.length)throw Error(L('Nenhuma parte pedida.','No part was asked for.'))
  const count=Math.max(1,Math.min(6,Math.round(request.people||2)))
  // The body also tells where to look for hands and faces and whose they are, asked for or not.
  const kinds=['body','face','hand'].filter(k=>k==='body'||asked.includes(k)),most={body:count,face:count,hand:2*count}
  const stretch=range(),full=open(input,200e6),{size}=full,[W,H]=size,net=models()
  const total=camera?camera.frames.length:open.count(input)
  const [from,to]=stretch?[stretch[0],Math.min(stretch[1],total-1)]:[0,total-1]
- if(from>=to)throw Error('Trecho fora do vídeo.')
+ if(from>=to)throw Error(L('Trecho fora do vídeo.','The range is outside the video.'))
  const part=k=>k==='hand'?'hands':k
  let pieces,frames,video
  const report=(step,i,kind)=>{if(i%10===0||step==='follow'&&i===video.real.length-1)for(const k of kind?[kind]:asked)say(part(k),step,video.real[i]-from+1,to-from+1)}
@@ -382,8 +392,8 @@ async function run(input,camera,request,say){
   if(!asked.includes(kind))continue
   for(const id of (found[kind]||[]).filter(i=>i.person===person).sort((a,b)=>String(b.side).localeCompare(String(a.side)))){
    const number=persons>1?' '+person:''
-   let name=(kind==='hand'?'Mão '+(id.side==='right'?'direita':'esquerda'):kind==='face'?'Rosto':'Corpo')+number
-   while(tracks.some(t=>t.name===name))name+=' (outra)'
+   let name=(kind==='hand'?id.side==='right'?L('Mão direita','Right hand'):L('Mão esquerda','Left hand'):kind==='face'?L('Rosto','Face'):L('Corpo','Body'))+number
+   while(tracks.some(t=>t.name===name))name+=L(' (outra)',' (other)')
    const label=l=>kind==='hand'?name+': '+l:l+number
    const got=entry(kind,id,frames,size,grid,cam,unit,name,label)
    tracks.push({id:tracks.length+1,...got.track})
@@ -396,14 +406,14 @@ async function run(input,camera,request,say){
 }
 async function main(){
  const [,,video,cameraFile,requestFile,out]=process.argv
- if(!out)throw Error('Uso: anatomy.cjs <video> <camera.json|-> <pedido.json> <saida.json>')
+ if(!out)throw Error(L('Uso: anatomy.cjs <video> <camera.json|-> <pedido.json> <saida.json>','Usage: anatomy.cjs <video> <camera.json|-> <request.json> <output.json>'))
  if(fs.existsSync(out))throw Error('Output exists: '+out)
  const read=file=>JSON.parse(fs.readFileSync(file,'utf8').replace(/^﻿/,''))
  const result=await run(path.resolve(video),cameraFile==='-'?null:read(cameraFile),read(requestFile),(part,step,frame,total)=>process.stdout.write(JSON.stringify({part,step,frame,total})+'\n'))
- if(!result.tracks.length){console.error('Não vi mãos, rosto nem corpo no vídeo.');process.exitCode=7;return}
+ if(!result.tracks.length){console.error(L('Não vi mãos, rosto nem corpo no vídeo.','No hands, face or body found in the video.'));process.exitCode=7;return}
  fs.writeFileSync(out,JSON.stringify(result),{flag:'wx'})
 }
 // The app reads this line and does not wait for a process that hangs while closing.
 if(require.main===module)main().catch(e=>{console.error(e.message||String(e));process.exitCode=1})
  .then(()=>process.stdout.write(JSON.stringify({finished:process.exitCode||0})+'\n'))
-module.exports={run,models,people,entry,windows,visible}
+module.exports={run,models,people,entry,windows,visible,labels,say,POINTS}

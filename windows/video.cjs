@@ -11,7 +11,7 @@ require('./cv.js').then(async cv=>{
  const total=range&&require('./frames.cjs').count(input)
  if(range){
   range=[range[0],Math.min(range[1],total-1)]
-  if(range[1]<=range[0])throw Error('Trecho fora do vídeo.')
+  if(range[1]<=range[0])throw Error(require('./lang.cjs')('Trecho fora do vídeo.','The range is outside the video.'))
   report.first=range[0]
  }
  report.size(size)

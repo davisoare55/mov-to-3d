@@ -2,11 +2,11 @@
 const F=require('./fit.cjs'),M=require('./mask.cjs')
 const median=v=>v.sort((a,b)=>a-b)[v.length>>1]
 const loopsOf=f=>f.loops.map(l=>{const p=[];for(let i=0;i<l.length;i+=2)p.push([l[i],l[i+1]]);return p})
-// Usual diameter over height of a cylinder, by the name given to it.
+// Usual diameter over height of a cylinder, by the name given to it, in either language.
 function usual(name=''){
- if(/garrafa/i.test(name))return {mean:.3,sigma:.3}
- if(/copo|caneca|taça/i.test(name))return {mean:.75,sigma:.3}
- if(/lata/i.test(name))return {mean:.54,sigma:.08}
+ if(/garrafa|\bbottle\b/i.test(name))return {mean:.3,sigma:.3}
+ if(/copo|caneca|taça|\b(cup|mug|glass)\b/i.test(name))return {mean:.75,sigma:.3}
+ if(/lata|\bcan\b/i.test(name))return {mean:.54,sigma:.08}
  return {mean:.54,sigma:.25}
 }
 const inHull=(h,x,y)=>h.every((a,k)=>{const b=h[(k+1)%h.length];return (b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0])>=0})

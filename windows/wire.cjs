@@ -2,6 +2,7 @@
 // plane of the mesh. The same lines as the preview (Mesh in Objects.cs), drawn through: After cannot hide the back.
 // The geometry stays put in the axes of the object. Only what follows the camera is keyed: the two sides, the lines of
 // an object whose spin was not measured, and visibility.
+const L=require('./lang.cjs')
 const ACCENT=[74,232,201].map(v=>v/255),YELLOW=[255,225,74].map(v=>v/255),K=.5522847498
 const product=(A,B)=>[0,1,2].flatMap(r=>[0,1,2].map(c=>A[3*r]*B[c]+A[3*r+1]*B[3+c]+A[3*r+2]*B[6+c]))
 const turn=A=>[A[0],A[3],A[6],A[1],A[4],A[7],A[2],A[5],A[8]]
@@ -22,9 +23,9 @@ const half=(r,side)=>({c:false,v:[[0,-r],[side*r,0],[0,r]],i:[[0,0],[0,-r*K],[r*
 // The still layers of a shape: {n name, p paths, b axes, q origin (object units), spin follows the phase, mark, w width}.
 function parts({shape,size,profile},turns){
  const list=[],add=(n,p,b,q=[0,0,0],more)=>list.push({n,p,b,q,w:1,...more})
- const ring=(y,radii,w)=>add('anel '+(list.filter(l=>l.n.startsWith('anel')).length+1),radii.map(circle),basis([1,0,0],[0,0,1]),[0,y,0],{w})
- const planes=(count,paths)=>{for(let k=0;k<count;k++)add('linha '+(k+1),paths,meridian(k*Math.PI/count),[0,0,0],{spin:true})}
- const mark=(paths,b,q=[0,0,0])=>{if(turns)add('giro',paths,b,q,{spin:true,mark:true,w:2.2})}
+ const anel=L('anel','ring'),ring=(y,radii,w)=>add(anel+' '+(list.filter(l=>l.n.startsWith(anel)).length+1),radii.map(circle),basis([1,0,0],[0,0,1]),[0,y,0],{w})
+ const planes=(count,paths)=>{for(let k=0;k<count;k++)add(L('linha','line')+' '+(k+1),paths,meridian(k*Math.PI/count),[0,0,0],{spin:true})}
+ const mark=(paths,b,q=[0,0,0])=>{if(turns)add(L('giro','rotation'),paths,b,q,{spin:true,mark:true,w:2.2})}
  if(shape==='cylinder'&&profile){
   const height=size[1],y=profile.map(v=>v[0]*height),r=profile.map(v=>v[1]*height),n=y.length
   planes(4,[1,-1].map(s=>line(y.map((v,j)=>[s*r[j],v]))))
@@ -52,16 +53,16 @@ function parts({shape,size,profile},turns){
   mark([half(radius,1)],meridian(0))
  }else if(shape==='box'){
   const h=size.map(v=>v/2),axis=k=>[0,1,2].map(n=>+(n===k)),rect=(a,b)=>line([[-a,-b],[a,-b],[a,b],[-a,b]],true)
-  const names=[['esquerda','direita'],['cima','baixo'],['frente','fundo']]
+  const names=L([['esquerda','direita'],['cima','baixo'],['frente','fundo']],[['left','right'],['top','bottom'],['front','back']])
   for(let a=0;a<3;a++)for(const s of [-1,1]){
    const i=(a+1)%3,j=(a+2)%3,paths=[]
    for(const k of [1,2]){
     const u=h[i]*(2*k/3-1),v=h[j]*(2*k/3-1)
     paths.push(line([[u,-h[j]],[u,h[j]]]),line([[-h[i],v],[h[i],v]]))
    }
-   add('face '+names[a][+(s>0)],[rect(h[i],h[j]),...paths],basis(axis(i),axis(j)),axis(a).map(v=>v*s*h[a]))
+   add(L('face '+names[a][+(s>0)],names[a][+(s>0)]+' face'),[rect(h[i],h[j]),...paths],basis(axis(i),axis(j)),axis(a).map(v=>v*s*h[a]))
   }
-  if(turns)add('giro',[rect(h[1],h[2])],basis([0,1,0],[0,0,1]),[h[0]/2,0,0],{mark:true,w:2.2})
+  if(turns)add(L('giro','rotation'),[rect(h[1],h[2])],basis([0,1,0],[0,0,1]),[h[0]/2,0,0],{mark:true,w:2.2})
  }
  return list
 }
@@ -144,7 +145,7 @@ module.exports=function wire({j,seen,parent,first,camera,orientation,rigid,scale
  if(edge.length){
   const extra={o:keyed(edge,edge.map(a=>orientation(turn(product(a.K0,a.b))))),q:keyed(edge,edge.map(a=>apply(a.K0,a.q).map(v=>v*scale))),
    a:shown(new Set(edge.map(a=>a.i))),st:edge.map(a=>times[a.i])}
-  layers.push({n:'contorno',color:ACCENT.map(round),w:round(width*1.6),...extra,s:edge[0].p.map((_,k)=>edge.map(a=>scaled(a.p[k],scale)))})
+  layers.push({n:L('contorno','outline'),color:ACCENT.map(round),w:round(width*1.6),...extra,s:edge[0].p.map((_,k)=>edge.map(a=>scaled(a.p[k],scale)))})
  }
  return layers
 }

@@ -1,11 +1,13 @@
 // node detect.cjs <video> <frame> [x y]   One JSON line: the objects found in that frame, or the one at the click.
-const path=require('node:path'),open=require('./frames.cjs'),ai=require('./ai.cjs'),M=require('./mask.cjs')
-// Portuguese name and suggested shape. Labels in SKIP stay out of the automatic list.
+const path=require('node:path'),open=require('./frames.cjs'),ai=require('./ai.cjs'),M=require('./mask.cjs'),L=require('./lang.cjs')
+// Portuguese name and suggested shape; the English name is the label itself, but for those in ENGLISH. Labels in SKIP stay out of the automatic list.
 const NAMES={bottle:['Garrafa','cylinder'],cup:['Copo','cylinder'],vase:['Vaso','cylinder'],'wine glass':['Taça','cylinder'],'sports ball':['Bola','ball'],orange:['Laranja','ball'],apple:['Maçã','ball'],
  book:['Livro','box'],'cell phone':['Celular','box'],remote:['Controle','box'],suitcase:['Mala','box'],laptop:['Notebook','box'],keyboard:['Teclado','box'],microwave:['Micro-ondas','box'],tvmonitor:['Tela','box'],
  bowl:['Tigela','other'],banana:['Banana','other'],mouse:['Mouse','other'],clock:['Relógio','other'],scissors:['Tesoura','other'],'teddy bear':['Bicho de pelúcia','other'],backpack:['Mochila','other'],handbag:['Bolsa','other'],
  'hair drier':['Secador','other'],toothbrush:['Escova de dentes','other'],knife:['Faca','other'],fork:['Garfo','other'],spoon:['Colher','other'],'baseball bat':['Taco','other'],frisbee:['Disco','other'],donut:['Rosquinha','other'],cake:['Bolo','other'],
  pottedplant:['Planta','other'],'tennis racket':['Raquete','other'],skateboard:['Skate','other'],umbrella:['Guarda-chuva','other'],bird:['Pássaro','other'],cat:['Gato','other'],dog:['Cachorro','other'],car:['Carro','other'],bicycle:['Bicicleta','other'],motorbike:['Moto','other']}
+const ENGLISH={'sports ball':'Ball',tvmonitor:'Screen','cell phone':'Phone','hair drier':'Hair dryer',pottedplant:'Plant','baseball bat':'Baseball bat','tennis racket':'Racket'}
+const named=label=>NAMES[label]&&[L(NAMES[label][0],ENGLISH[label]||label[0].toUpperCase()+label.slice(1)),NAMES[label][1]]
 const SKIP=new Set(['person','diningtable','chair','sofa','bed','toilet','refrigerator','oven','sink','bench'])
 const round=v=>Math.round(v*1e4)/1e4
 const outline=(m,[W,H])=>{const l=M.contour(m)[0];return l?M.simplify(l,Math.max(W,H)/900).map(p=>[round(p[0]/W),round(p[1]/H)]):[]}
@@ -55,10 +57,10 @@ function profile(loop){
 // and ends that curve away from the corners; a block fills its enclosing rectangle up to the corners.
 function rename(label,m,size){
  const loop=label&&['cup','vase','bottle'].includes(label)&&M.contour(m)[0]
- if(!loop)return NAMES[label]
+ if(!loop)return named(label)
  const p=profile(loop)
- if(p.ratio>.45&&p.ratio<.65&&p.even>.9&&p.gap>.11&&p.fill<.95)return ['Lata','cylinder']
- return label==='vase'&&p.fill>.93&&p.gap<.1&&p.even>.85?['Caixa','box']:NAMES[label]
+ if(p.ratio>.45&&p.ratio<.65&&p.even>.9&&p.gap>.11&&p.fill<.95)return [L('Lata','Can'),'cylinder']
+ return label==='vase'&&p.fill>.93&&p.gap<.1&&p.even>.85?[L('Caixa','Box'),'box']:named(label)
 }
 // Shape suggestion from the outline alone, for the user to confirm: a disc is a ball, an outline that fills its
 // enclosing rectangle up to the corners a box, another upright blob with even sides a cylinder.
@@ -90,7 +92,7 @@ async function main(){
  const src=open(path.resolve(video||'')),{size}=src,[W,H]=size
  try{
   const rgb=await src.get(Math.max(0,parseInt(frame)||0))
-  if(!rgb)throw Error('Quadro fora do vídeo.')
+  if(!rgb)throw Error(L('Quadro fora do vídeo.','Frame outside the video.'))
   const sam=ai.sam(),finder=ai.dfine(),objects=[]
   const report=(m,label,score,shape,name)=>{
    const got=M.measure(m,size)
@@ -100,12 +102,12 @@ async function main(){
    const point=[+x*W,+y*H],m=await click(sam,rgb,size,point)
    if(m){
     const got=M.measure(m,size),same=(await finder(rgb,size,.3)).find(d=>ai.overlap(d.box,got.box.map((v,i)=>v/size[i%2]))>.6)
-    report(m,null,1,suggest(same?.label,m,size),'Objeto')
+    report(m,null,1,suggest(same?.label,m,size),L('Objeto','Object'))
    }
   }else{
    const found=(await finder(rgb,size)).filter(d=>!SKIP.has(d.label)&&(d.box[2]-d.box[0])*(d.box[3]-d.box[1])<.4).slice(0,8)
    for(const d of found){
-    const m=await cut(sam,rgb,size,d.box.map((v,i)=>v*size[i%2])),[name,shape]=rename(d.label,m,size)||['Objeto','other']
+    const m=await cut(sam,rgb,size,d.box.map((v,i)=>v*size[i%2])),[name,shape]=rename(d.label,m,size)||[L('Objeto','Object'),'other']
     report(m,d.label,d.score,shape,name)
    }
   }
@@ -115,4 +117,4 @@ async function main(){
 // The graphics card may, rarely, hold a finished process: the app reads this line and does not wait for it.
 if(require.main===module)main().catch(e=>{console.error(e.message||String(e));process.exitCode=1})
  .then(()=>process.stdout.write(JSON.stringify({finished:process.exitCode||0})+'\n'))
-module.exports={cut,click,around,outline,profile,guess,suggest,circle}
+module.exports={cut,click,around,outline,profile,guess,suggest,circle,rename,named,NAMES}

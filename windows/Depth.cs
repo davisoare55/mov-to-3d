@@ -33,19 +33,20 @@ class DepthMaps {
    return new DepthMaps{Folder=folder,Frames=frames,Count=count};
   }catch{return null;}
  }
- // Next to the video: <video>-profundidade, then (2), (3)...
+ // Next to the video: <video>-profundidade, or -depth when made in English, then (2), (3)... Both are found.
  public static List<string> Saved(string video){
   var found=new List<string>();
   try{
-   string name=Path.GetFileName(video)+"-profundidade";
+   string name=Path.GetFileName(video);
    foreach(var f in Directory.GetDirectories(Path.GetDirectoryName(video))){
     var n=Path.GetFileName(f);
-    if(n.StartsWith(name,StringComparison.OrdinalIgnoreCase)&&System.Text.RegularExpressions.Regex.IsMatch(n.Substring(name.Length),@"^( \(\d+\))?$"))found.Add(f);
+    if(n.StartsWith(name,StringComparison.OrdinalIgnoreCase)&&System.Text.RegularExpressions.Regex.IsMatch(n.Substring(name.Length),@"^-(profundidade|depth)( \(\d+\))?$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))found.Add(f);
    }
    found.Sort((a,b)=>Directory.GetLastWriteTimeUtc(b).CompareTo(Directory.GetLastWriteTimeUtc(a)));
   }catch{}
   return found;
  }
+ public static string Suffix{get{return T.En?"-depth":"-profundidade";}}
  public static string Free(string path){
   var p=path;
   for(int i=2;File.Exists(p)||Directory.Exists(p);i++)p=path+" ("+i+")";
@@ -185,10 +186,10 @@ public partial class Studio {
  void MakeDepth(){
   if(Busy||video==null||detector!=null)return;
   Play(false);picking=false;screen.Cursor=null;depthNote=null;
-  string target=DepthMaps.Free(videoPath+"-profundidade");
+  string target=DepthMaps.Free(videoPath+DepthMaps.Suffix);
   if(!Files.Writable(target+"."+Guid.NewGuid().ToString("N")+".tmp")){
    MessageBox.Show(this,T.SaveDepthElsewhere,T.App);
-   var dialog=new SaveFileDialog{FileName=Path.GetFileName(videoPath)+"-profundidade",OverwritePrompt=false};
+   var dialog=new SaveFileDialog{FileName=Path.GetFileName(videoPath)+DepthMaps.Suffix,OverwritePrompt=false};
    if(dialog.ShowDialog(this)!=true||!Files.Writable(dialog.FileName+"."+Guid.NewGuid().ToString("N")+".tmp")){depthNote=T.SaveCanceled;DrawPanel();return;}
    target=DepthMaps.Free(dialog.FileName);
   }
