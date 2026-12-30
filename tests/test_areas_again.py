@@ -128,3 +128,42 @@ def test_hidden_projection_rotating_rigid_body():
     np.testing.assert_allclose(p[1, 0], [50, 50])
     assert np.isnan(p[[0, 2, 3, 4]]).all()
     assert np.isnan(p[:, 1]).all()
+
+
+def test_two_losses_each_probe_only_its_own_return():
+    grays, masks = film([*range(12, 20), *range(26, 32)])
+    # A different object crosses the middle interval. The original print returns
+    # only after the second loss, so it cannot validate the first return.
+    rng = np.random.default_rng(370)
+    artwork = cv2.GaussianBlur(rng.integers(0, 255, (SIDE, SIDE), dtype=np.uint8), (5, 5), 0)
+    for frame in range(20, 26):
+        middle = cv2.warpAffine(artwork, place(frame), grays[frame].shape[::-1])
+        grays[frame][masks[frame]] = middle[masks[frame]]
+    tracks, _ = trails(grays, masks, 1.)
+    holes = A.breaks(tracks)
+    assert [(lost, back[0]) for _, lost, back in holes] == [(11, 20), (25, 32)]
+
+    out, report = A.reconnect(grays, masks, tracks, 1.)
+
+    assert report["ligadas"] == 0, report
+    assert all("metodo" not in event for event in report["eventos"])
+    np.testing.assert_array_equal(out, tracks)
+
+
+def test_same_print_after_two_losses_preserves_observations():
+    missing = [*range(12, 20), *range(26, 32)]
+    grays, masks = film(missing)
+    tracks, _ = trails(grays, masks, 1.)
+
+    out, report = A.reconnect(grays, masks, tracks, 1.)
+
+    assert report["ligadas"] == 2, report
+    assert np.isnan(out[:, missing]).all()
+    original = np.isfinite(tracks)
+    np.testing.assert_array_equal(out[original], tracks[original])
+    for reference, returned in [(11, 20), (25, 32)]:
+        ids = np.isfinite(tracks[:, reference, 0]) & np.isfinite(out[:, returned, 0])
+        assert ids.sum() >= A.FEW
+        transform = place(returned) @ np.linalg.inv(np.vstack([place(reference), [0, 0, 1]]))
+        expected = tracks[ids, reference] @ transform[:, :2].T + transform[:, 2]
+        assert np.percentile(np.linalg.norm(out[ids, returned] - expected, axis=1), 95) < 1

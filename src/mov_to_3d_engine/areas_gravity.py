@@ -11,6 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
+import areas_host
+from areas_clip import seek
+
 LOOKS = 12          # quadros por tomada
 SHOTS = 6           # tomadas consultadas, as mais longas
 SURE = 3            # leituras vizinhas erram juntas: a média vale no máximo por estas tantas
@@ -35,12 +38,12 @@ def read(video, frames, focal, model=None):
     if not Path(path).is_file():
         raise RuntimeError("Falta o modelo geocalib-pinhole.tar, que mede o horizonte")
     from geocalib import GeoCalib
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    device = areas_host.device()
     net = GeoCalib(str(path)).to(device)
     cap, out = cv2.VideoCapture(str(video)), []
     try:
         for f, px in zip(frames, focal):
-            cap.set(cv2.CAP_PROP_POS_FRAMES, int(f))
+            seek(cap, f, video)
             ok, im = cap.read()
             if not ok:
                 out.append(np.full(5, np.nan))
@@ -126,7 +129,7 @@ def segments(video, frames):
     find, cap, out = cv2.createLineSegmentDetector(), cv2.VideoCapture(str(video)), []
     try:
         for f in frames:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, int(f))
+            seek(cap, f, video)
             ok, im = cap.read()
             got = find.detect(cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (0, 0), min(im.shape[:2]) / 1080))[0] if ok else None
             q = np.zeros((0, 4)) if got is None else np.asarray(got, float).reshape(-1, 4)

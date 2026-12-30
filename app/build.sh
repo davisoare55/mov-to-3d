@@ -9,7 +9,7 @@ app="$stage/MOV to 3D.app/Contents"
 mkdir -p "$app/MacOS" "$final/MacOS"
 mkdir -p "$app/Resources" "$final/Resources"
 cp AppIcon.icns "$app/Resources/"
-swiftc -parse-as-library -O -suppress-warnings Studio.swift -o "$app/MacOS/MOVto3D"
+swiftc -parse-as-library -target arm64-apple-macosx15.0 -O -suppress-warnings Studio.swift BundleBootstrap.swift -o "$app/MacOS/MOVto3D"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -20,8 +20,9 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>io.github.davisoare55.mov-to-3d</string>
 <key>CFBundleName</key><string>MOV.3D</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

@@ -194,3 +194,12 @@ def test_dominant_plane_near_feet_is_only_an_estimate(monkeypatch,step,coverage,
     monkeypatch.setattr(A,"feet",lambda *args:step)
     row,=align(scene(),{},Depth(),[])
     assert row["estado"]==expected and row["aviso"]
+
+
+def test_predicted_start_does_not_set_camera_distance_reference():
+    states = ["estimada"]*3 + ["medida"]*(N-3)
+    xyz = np.tile([0.,0.,2.], (N,1))
+    xyz[:3,2] = 8.
+    result=scene(Ponto_1=dict(tipo="ponto",estado=states,inicio=0,mundo=dict(centro=xyz)))
+    camera_distance(result)
+    assert result["areas"]["Ponto_1"]["distancia_camera"]["relativa"][3] == 1.

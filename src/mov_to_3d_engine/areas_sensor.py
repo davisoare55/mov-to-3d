@@ -5,14 +5,18 @@ Tudo sai em pixels da imagem original, em um .npz leve. Sem bpy.
 """
 from pathlib import Path
 import hashlib
+from areas_progress import measured, report
 import json
 import os
 
 import cv2
 import numpy as np
 
+import areas_host
+from areas_clip import seek
+
 FORMAT = 4
-MODELS = Path(os.environ.get("MOV_TO_3D_MODELS") or Path.home() / "Library/Application Support/MOVto3D/models").expanduser()
+MODELS = Path(os.environ.get("MOV_TO_3D_MODELS") or areas_host.support() / "models").expanduser()
 QUALITY = {"leve": 960, "padrao": 1280, "maxima": 1920}
 FUNDO, ROSTO, MAO, CORPO = 0, 1, 2, 3
 LK = dict(winSize=(21, 21), maxLevel=4,
@@ -69,7 +73,7 @@ def load_frames(video, first, count, side, *, timing=False):
         raise ValueError("Intervalo inválido")
     if full:
         count = max(0, total - first)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+    seek(cap, first, video)
     frames, size, scale = [], None, 1.
     while full or len(frames) < count:
         ok, img = cap.read()
@@ -87,6 +91,9 @@ def load_frames(video, first, count, side, *, timing=False):
         if scale < 1:
             img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         frames.append(img)
+        if len(frames)%8==0 and len(frames)<=count:
+            report("Leitura · quadros|Reading · frames",len(frames),count)
+    report("Leitura · quadros|Reading · frames",len(frames),len(frames))
     cap.release()
     if len(frames) < 3:
         raise ValueError("O trecho precisa ter ao menos 3 quadros")
@@ -174,7 +181,7 @@ def face_lens(frames, hints=None):
             return True
         h, w = frames[0].shape[:2]
         for order, step in ((range(n), 1), (range(n - 1, -1, -1), -1)):
-            for i in order:
+            for i in measured(order,"Rosto · ida|Forward · frames" if step==1 else "Rosto · volta|Backward · frames"):
                 if np.isfinite(out[i, 0, 0]):
                     continue
                 j = i - step
@@ -221,7 +228,7 @@ def hand_lens(frames, masks):
                     found[i].append(row)
                 elif row["score"] > found[i][same[0]]["score"]:
                     found[i][same[0]] = row
-        for i in range(n):
+        for i in measured(range(n),"Mãos · quadros|Hands · frames"):
             if masks is None:
                 run(i, np.array([0, 0, w, h], float))
                 continue
@@ -231,7 +238,7 @@ def hand_lens(frames, masks):
                     pad = .25 * max(a, b)
                     run(i, np.array([x - pad, y - pad, x + a + pad, y + b + pad]))
         for order, step in ((range(1, n), 1), (range(n - 2, -1, -1), -1)):
-            for i in order:
+            for i in measured(order,"Recuperação das mãos · ida|Forward · frames" if step==1 else "Recuperação das mãos · volta|Backward · frames"):
                 for a in list(found[i - step]):
                     if not any(np.linalg.norm(a["p"].mean(0) - b["p"].mean(0)) < .6 * a["size"]
                                for b in found[i]):
@@ -273,7 +280,7 @@ def body_lens(frames, timestamps_s=None):
     h, w = frames[0].shape[:2]
     ms = -1
     with V.PoseLandmarker.create_from_options(cfg) as det:
-        for i, f in enumerate(frames):
+        for i, f in enumerate(measured(frames,"Pose · quadros|Pose · frames")):
             k = min(1., 720 / max(h, w))
             img = cv2.cvtColor(cv2.resize(f, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
             ms = max(ms + 1, round(1000 * timestamps_s[i]) if timestamps_s is not None else i * 33)
@@ -291,13 +298,18 @@ BOTH = {11: "left_shoulder_1_joint", 12: "right_shoulder_1_joint", 13: "left_for
 
 
 def body_mac(frames):
-    """Pessoas de cada quadro pelo leitor do próprio macOS: (pessoas, 8 juntas, x y confiança). None fora do Mac."""
+    """Pessoas de cada quadro: (pessoas, 8 juntas, x y confiança). No Mac, o leitor do sistema; fora dele, o RTMO. None sem nenhum dos dois."""
+    from concurrent.futures import ThreadPoolExecutor
     try:
         import objc
         import Vision
         from Foundation import NSData
     except ImportError:
-        return None
+        import areas_second as second
+        if not second.there(second.BODY):
+            return None
+        with ThreadPoolExecutor(2) as pool:     # a rede já usa vários núcleos
+            return list(pool.map(second.body, frames))
 
     def one(im):
         h, w = im.shape[:2]
@@ -313,7 +325,6 @@ def body_mac(frames):
                 if (q[:, 2] > .3).sum() >= 4:
                     out.append(q)
         return np.array(out).reshape(-1, 8, 3)
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         return list(pool.map(one, frames))
 
@@ -560,7 +571,7 @@ def point_lens(frames, seg, every, per_class=(260, 420, 260, 160), *, diagnostic
     def sweep(step, grow):
         nonlocal tr, cls, seed
         order = range(n) if step == 1 else range(n - 1, -1, -1)
-        for i in order:
+        for i in measured(order,"Pontos · ida|Forward · frames" if step==1 else "Pontos · volta|Backward · frames"):
             if grow and i in plan:
                 p, c = sow(i)
                 block = np.full((len(p), n, 2), np.nan, np.float32)
@@ -657,7 +668,7 @@ def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, e
         raise ValueError("Selecione de 1 a 6 pessoas")
     base = signature(video, first, count, quality, None, every)
     full = signature(video, first, count, quality, masks, every)
-    cache = Path(cache or Path.home() / "Library/Caches/MOVto3D")
+    cache = Path(cache or areas_host.cache())
     cache.mkdir(parents=True, exist_ok=True)
     # Leituras inteiras da versão anterior continuam valendo.
     old = cache / f"leitura-{full}{f'-p{people}-2' if people > 1 else ''}.npz"
@@ -771,25 +782,30 @@ def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, e
     if len(fresh) > before:
         lap("regiões e pontos ida e volta")
 
+    from areas_solve import find_cuts
+    place_cuts = find_cuts(P) if retain_keys else []
+
     def places():
-        ids, cuts = np.unique(np.linspace(0, n-1, min(12, n), dtype=int)), []
+        ids, cuts = np.unique(np.linspace(0, n-1, min(12, n), dtype=int)), place_cuts
         if retain_keys:
-            from areas_solve import find_cuts
-            cuts = find_cuts(P)
-            if cuts:
-                ids = np.unique(np.r_[ids, key_frames(n, cuts, 8)])
+            ids = np.unique(np.r_[ids, depth_frames(n, cuts)])
         images, seg = frames(), regions()
         gray = np.stack([_thumb(cv2.cvtColor(images[i], cv2.COLOR_BGR2GRAY), 320) for i in ids])
         out = dict(place_frames=ids, place_gray=gray,
                    place_mask=np.stack([cv2.resize(np.uint8(seg[i] == FUNDO)*255, gray.shape[:0:-1],
                                                    interpolation=cv2.INTER_NEAREST) for i in ids]))
         if retain_keys:
-            ids = sorted(set(key_frames(n, cuts, 8) + key_frames(n, cuts, 3)))
+            from areas_target import look_at
+            ids = sorted(set(depth_frames(n, cuts) + key_frames(n, cuts, 3)))
+            all_keys = sorted(set(ids + look_at(n, cuts)))
+            if len(all_keys) <= 24:
+                ids = all_keys
             if len(ids) <= 24:
                 out["frames_idx"] = np.array(ids)
                 out["frames_bgr"] = np.stack([_thumb(images[i], 1008) for i in ids])
         return out
-    keys = f"chaves-{base}-{tag}-{int(retain_keys)}-4"
+    revision = 6 if len(place_cuts) else 5
+    keys = f"chaves-{base}-{tag}-{int(retain_keys)}-{revision}"
     K = part(keys, places, ("frames_bgr",) if defer_keys else ())
     if defer_keys and "frames_idx" in K and "frames_bgr" not in K:
         # Apenas a CLI pede leitura tardia. Nenhum caminho vem do conteúdo do NPZ.
@@ -827,7 +843,9 @@ SAM_NAMES = dict(pessoa="person", mao="hand", cabelo="hair", camisa="shirt", rou
                  vidro="glass", fio="wire", fumaca="smoke", fogo="fire", tecido="fabric",
                  lampada="lamp", luz="light", espelho="mirror", cortina="curtain", tapete="rug", almofada="pillow", planta_vaso="potted plant",
                  crianca="child", homem="man", mulher="woman", bebe="baby", medico="doctor", texto="text", logo="logo",
-                 brinquedo="toy", ferramenta="tool", agulha="needle", bisturi="scalpel", cateter="catheter", veia="vein")
+                 brinquedo="toy", ferramenta="tool", agulha="needle", bisturi="scalpel", cateter="catheter", veia="vein",
+                 raquete="racket", skate="skateboard", capacete="helmet", camiseta="shirt", bandeira="flag",
+                 toalha="towel", cachecol="scarf", pano="cloth", coelho="rabbit", urso="bear", mala="suitcase")
 COMMON = ["pessoa", "animal", "arvore", "planta", "carro", "predio", "ceu", "parede", "mesa", "tela", "quadro"]
 
 
@@ -846,15 +864,35 @@ def key_frames(n, cuts, many):
     return sorted(out)
 
 
-def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print, looks=3, depth_samples=8, look_frames=None):
+def depth_frames(n, cuts, samples=8):
+    """Offer a second independent view per shot within the map budget, keeping existing samples."""
+    original = key_frames(n, cuts, samples)
+    if samples != 8 or len(cuts) == 0:
+        return original
+    frames = set(original)
+    edges = [0, *cuts, n]
+    # Short shots with one observation cannot validate a link.
+    # Limit extra depth work even for heavily edited videos.
+    spans = [(a, b) for a, b in zip(edges, edges[1:]) if b - a >= 4]
+    for a, b in sorted(spans, key=lambda ab: ab[0] - ab[1]):
+        if len(frames) >= 24:
+            break
+        i = int(np.searchsorted(original, a))
+        if i + 1 == len(original) or original[i + 1] >= b:
+            frames.add(a + (b - a) // 8)
+    return sorted(frames)
+
+
+def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print, looks=3, depth_samples=8, look_frames=None, map_views=True):
     """Profundidade e nomes. Cada parte é guardada: pedir um nome novo não refaz os antigos."""
     import subprocess
     import tempfile
-    cache = Path(cache or Path.home() / "Library/Caches/MOVto3D")
+    cache = Path(cache or areas_host.cache())
     # Profundidade e nomes dependem só do vídeo: mudar pessoas ou corpo não os refaz.
     base, n, first = str(data["key"]).split("-")[0], int(data["n"]), int(data["first"])
     names = list(dict.fromkeys(SAM_NAMES.get(plain(x), x.strip()) for x in names))
-    kd, kn = key_frames(n, cuts, depth_samples), list(look_frames) if look_frames else key_frames(n, cuts, looks)
+    kd = (depth_frames if map_views else key_frames)(n, cuts, depth_samples)
+    kn = list(look_frames) if look_frames else key_frames(n, cuts, looks)
     # Conserve os nomes de arquivo padrão sem acoplar os dois calendários.
     def tag(d, labels):
         return hashlib.sha256(json.dumps([d, labels]).encode()).hexdigest()[:8]
@@ -870,7 +908,7 @@ def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print
             ready[x] = item
     todo = [x for x in where if x not in ready]
     if todo:
-        python = Path(os.environ.get("MOV_TO_3D_SAM31_PYTHON", Path(__file__).resolve().parents[2] / ".venv-sam31/bin/python"))
+        python = areas_host.vision_python()
         if not python.is_file():
             raise ValueError("A identificação e a profundidade precisam do ambiente .venv-sam31")
         from contextlib import ExitStack
@@ -889,20 +927,24 @@ def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print
 
             def run(frames, label, **job):
                 imgs = []
+                common_size = next((reuse[f].shape[1::-1] for f in frames if f in reuse), None)
                 for f in frames:
-                    if cap is None:
+                    if f in reuse:
                         imgs.append(reuse[f])
                         continue
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, first + f)
+                    seek(cap, first + f, video)
                     ok, img = cap.read()
                     if not ok:
                         raise ValueError("Não consegui ler um quadro-chave")
                     k = min(1., 1008 / max(img.shape[:2]))
-                    imgs.append(cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA))
+                    image = cv2.resize(img, common_size, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+                    if len(reuse) < 24:
+                        reuse[f] = image
+                    imgs.append(image)
                 np.save(tmp / "k.npy", np.stack(imgs))
                 (tmp / "j.json").write_text(json.dumps(dict(job, frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"))))
                 r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")],
-                                   capture_output=True, text=True, timeout=None)
+                                   stdout=None if os.getenv("TRACK_STUDIO_PROGRESS")=="1" else subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=None, env=areas_host.vision_env())
                 if r.returncode:
                     raise RuntimeError(f"{label}: " + r.stderr.strip()[-400:])
                 with np.load(tmp / "o.npz") as z:

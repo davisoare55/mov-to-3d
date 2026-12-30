@@ -4,7 +4,7 @@ import numpy as np
 BODY = dict(ombro=11, cotovelo=13, punho=15, quadril=23, joelho=25, tornozelo=27)
 HAND = dict(punho=0, polegar=4, indicador=8, medio=12, anelar=16, minimo=20)
 SIDES = {"esquerda":0, "direita":1}
-VALID = {"medida","marcada","textura","detectada"}
+VALID = {"medida","marcada","textura","detectada","recuperada"}
 
 
 def _sample(key, a, f, spec, result):
@@ -148,6 +148,8 @@ def select_targets(result, requests, tracks=None, classes=None):
         key = candidates[0]
         a = areas[key]
         samples = [_sample(key,a,t,s,result) for t in range(n)]
+        verified_manual = (a["tipo"] in ("ponto","superficie") and
+                           a.get("recuperacao", {}).get("metodo") == "textura_marcada")
         if click is None and "quadro" not in s:
             first = next((t for t in range(n) if samples[t] is not None),None)
             if first is None:
@@ -173,7 +175,7 @@ def select_targets(result, requests, tracks=None, classes=None):
                 center = (xy.min(0)+xy.max(0))/2
                 if not ((center>=0)&(center<size)).all():
                     continue
-                if abs(t-last)>1 or uncertain:
+                if not verified_manual and (abs(t-last)>1 or uncertain):
                     uncertain = True
                     if tracks is not None:
                         def support(k):

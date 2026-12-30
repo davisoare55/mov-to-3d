@@ -22,6 +22,9 @@ def find_blender():
     if named:
         return shutil.which(named)
     app = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+    if os.name == "nt":
+        found = Path(os.environ.get("PROGRAMFILES") or "C:/Program Files").glob("Blender Foundation/Blender */blender.exe")
+        app = max(found, key=lambda p: [int(n) for n in p.parent.name.split()[-1].split(".") if n.isdigit()], default=app)
     return str(app) if app.is_file() else shutil.which("blender")
 
 

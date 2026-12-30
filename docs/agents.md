@@ -57,6 +57,7 @@ For other agents, copy the same folder to where that agent reads skills.
 | `read_track` | Position and rotation of one track, up to 120 frames per call | No |
 | `start_gaussians` | Builds the moving 3D scene. Needs camera and depth | New file |
 | `export_blender` | Saves an editable `.blend` | New file |
+| `export_compositor` | Saves an After Effects script (`after`) or Fusion 2D transforms (`fusion`) | New file |
 
 ## A normal sequence
 

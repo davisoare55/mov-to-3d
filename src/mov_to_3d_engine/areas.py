@@ -18,8 +18,11 @@ import time
 
 import numpy as np
 
+import areas_host
+
 sys.path.insert(0, str(Path(__file__).parent))
 from areas_people import joint_links
+from areas_options import PROFILES, Options, file_lens, focal_pixels, image_lens, labels
 
 
 def body_evidence(data):
@@ -27,6 +30,187 @@ def body_evidence(data):
     # Um rosto ou uma mão isolada não comprovam a presença de um tronco.
     trunk = visible[:, [11,12,23,24]].sum(axis=1) >= 2
     return np.count_nonzero(trunk & (visible.sum(axis=1)>=6)) >= max(3, int(np.ceil(.4*len(visible))))
+
+
+def body_unseen(data, found):
+    """O esqueleto apareceu, mas a busca na imagem procurou gente e nunca viu quem ele diz ver.
+
+    O leitor de esqueleto sempre devolve um corpo inteiro, mesmo diante de um notebook ou de um braço.
+    Vale como prova a cabeça vista sobre o rosto do esqueleto, ou o tronco dentro de uma pessoa que
+    não seja só braço, mão ou pé. Sem busca por gente não há o que contestar.
+    """
+    found = dict(found or ())
+    if not {"person", "head"} <= set(found):
+        return False
+
+    def masks(name, f):
+        d = found.get(name)
+        if d is None or f not in d["frames"]:
+            return []
+        h, w = map(int, d["shape"])
+        at = list(d["frames"]).index(f)
+        return [np.unpackbits(m)[:h*w].reshape(h, w) > 0 for r, m in zip(d["obj"], d["obj_masks"]) if int(r[0]) == at and r[2] >= .5]
+    size, looked = np.asarray(data["size"], float), 0
+    for f in map(int, found["person"]["frames"]):
+        near = slice(max(0, f-3), f+4)          # o esqueleto pisca: vale o melhor quadro em volta da busca
+        ok = (data["body_score"][near] > .5) & np.isfinite(data["body"][near]).all(2)
+        i = int(ok.sum(1).argmax())
+        ok, p = ok[i], np.nan_to_num(data["body"][near][i]) / size
+        ok &= ((p >= 0) & (p < 1)).all(1)
+        if ok.sum() < 5:
+            continue
+        looked += 1
+        inside = lambda m, js: sum(bool(ok[j] and m[int(p[j, 1]*m.shape[0]), int(p[j, 0]*m.shape[1])]) for j in js)
+        if any(inside(m, range(11)) >= 3 for m in masks("head", f)):
+            return False
+        limbs = [m for x in ("arm", "hand", "foot") for m in masks(x, f)]
+        for m in masks("person", f):
+            rest = m & ~np.any(limbs, axis=0) if limbs else m
+            if rest.sum() >= .3*m.sum() and inside(rest, (11, 12, 23, 24)) >= 2:
+                return False
+    return looked > 0
+
+
+def hand_only_pose(body, areas):
+    """Reject a pose clustered on a foreground hand without independent body support."""
+    hands = [a for a in areas.values() if a.get("tipo") == "mao"]
+    if not hands or "visivel" not in body:
+        return False
+    p = np.asarray(body["pontos2d"], float)
+    vis = np.asarray(body["visivel"], bool)
+    measured = np.isin(body["estado"], ["medida", "detectada"]) & (vis.sum(1) >= 5)
+    if measured.sum() < 3:
+        return False
+    # Keep genuine limb chains and faces, even during temporary occlusions.
+    limbs = vis[:, [13,14,25,26]].sum(1)
+    if (measured & (limbs >= 2)).any():
+        return False
+    for area in areas.values():
+        if area.get("tipo") == "rosto" and np.any(measured & np.isin(area["estado"], ["medida","detectada"])):
+            return False
+    shoulders = p[:, 11:13]
+    width = np.linalg.norm(shoulders[:, 0]-shoulders[:, 1], axis=1)
+    overlap = np.zeros(len(p), bool)
+    for hand in hands:
+        h = np.asarray(hand["pontos2d"], float)
+        start = hand.get("inicio", 0)
+        region = slice(start, start+len(h))
+        span = np.ptp(h, axis=1).max(1)
+        distance = np.linalg.norm(shoulders[region].mean(1)-h.mean(1), axis=1)
+        overlap[region] |= (np.isin(hand["estado"], ["medida","detectada"]) &
+                            (span > 0) & (span >= .7*width[region]) & (distance <= 1.5*span))
+    return np.count_nonzero(overlap & measured) >= .6*measured.sum()
+
+
+def partial_sheet(mask, size, focal, z, center):
+    """Camera-space relief constrained to foreground pixels, no hidden back surface."""
+    import cv2
+    if not np.isfinite(z) or z <= 0 or focal <= 0:
+        return None
+    image = np.asarray(mask, np.uint8)
+    x,y,w,h = cv2.boundingRect(image)
+    if min(w,h)<6:
+        return None
+    crop = image[y:y+h,x:x+w]
+    step = max(1, int(np.ceil(max(w,h)/32)))
+    ny,nx = max(3,h//step), max(3,w//step)
+    coverage = cv2.resize(crop.astype(np.float32),(nx,ny),interpolation=cv2.INTER_AREA)
+    valid = coverage > .82
+    # Only complete foreground cells, never join separate fingers across an occluder.
+    yy,xx = np.where(valid[:-1,:-1]&valid[1:,:-1]&valid[:-1,1:]&valid[1:,1:])
+    if len(xx)<3:
+        return None
+    quads = (yy*nx+xx)[:,None]+[0,1,nx+1,nx]
+    ids, indices = np.unique(quads.ravel(),return_inverse=True)
+    v,u = np.divmod(ids,nx)
+    uv = np.column_stack((x+(u+.5)*w/nx,y+(v+.5)*h/ny))*np.asarray(size)/image.shape[::-1]
+    dist = cv2.distanceTransform(np.pad(valid.astype(np.uint8),1),cv2.DIST_L2,3)[1:-1,1:-1]
+    depth = z*(1-.06*dist[v,u]/max(1.,float(dist.max())))
+    xyz = np.column_stack(((uv-center)*depth[:,None]/focal,depth))
+    return dict(vertices=xyz.round(7).tolist(),faces=indices.reshape(-1,4).tolist())
+
+
+def partial_parts(result, pairs):
+    hands = []
+    pairs = sorted(pairs, key=lambda pair: pair[1].get("nome") == "arm")
+    for key,raw in pairs:
+        area = result["areas"][key]
+        if raw.get("nome") not in ("arm","hand","foot","left hand","right hand") or "m" not in raw:
+            continue
+        if "centro" not in area:
+            continue
+        frames = []
+        for i,(m,c,state) in enumerate(zip(raw["m"],area["centro"],area["estado"])):
+            sheet = None
+            if state in ("medida","detectada","textura","recuperada") and c is not None and c[2] is not None:
+                z = c[2]
+                if raw["nome"] == "arm":
+                    for hand, masks in hands:
+                        if i >= len(hand["malha_parcial"]) or not hand["malha_parcial"][i]:
+                            continue
+                        palm = np.asarray(masks[i], bool)
+                        if palm.shape != m.shape or not palm.any():
+                            continue
+                        if np.count_nonzero(m & palm) > .55*np.count_nonzero(palm):
+                            m = m & ~palm
+                            z = hand["centro"][i][2]
+                sheet = partial_sheet(m,result["tamanho"],result["focal_px"],z,
+                                      np.asarray(result["tamanho"])*.5)
+            frames.append(sheet)
+        if any(frames):
+            area["malha_parcial"] = frames
+            area["superficie_estimada"] = True
+            if "hand" in raw["nome"]:
+                hands.append((area,raw["m"]))
+
+
+def partial_scales(data):
+    """Preview-only depth links. Never replace sensor observations or their quality flags."""
+    parts = data["areas"]
+    shots = (data.get("mundo") or {}).get("tomada") or []
+    def factor(a,i):
+        if not 0 <= i < len(shots): return 1.
+        shot = shots[i]
+        return next((r["fator"] for r in a.get("ajuste_cenario",[]) if r["tomada"]==shot and r["aplicado"]),1.)
+    hands = [a for a in parts.values() if a.get("nome") in ("hand","left hand","right hand") and a.get("malha_parcial")]
+    for a in parts.values():
+        if a.get("tipo")!="mao" and a.get("nome")!="arm":
+            continue
+        scales=[]
+        for j,state in enumerate(a.get("estado") or []):
+            i=j+(a.get("inicio") or 0)
+            scales.append(1.)
+            if state not in ("detectada","medida","textura","recuperada"):
+                continue
+            arm=a.get("nome")=="arm"
+            surface=(a.get("malha_parcial") or [])[j] if arm and a.get("malha_parcial") else None
+            if arm and not surface:
+                continue
+            if not arm and j >= len(a.get("pontos3d") or []): continue
+            points=np.asarray(surface["vertices"] if arm else a["pontos3d"][j],float)
+            if points.ndim!=2 or points.shape[1]!=3 or not len(points) or not np.isfinite(points).all() or points[:,2].min()<=0:
+                continue
+            xy=points[:,:2]/points[:,2:]
+            links=[]
+            for hand in hands:
+                if not 0 <= i < len(hand["malha_parcial"]): continue
+                sample=hand["malha_parcial"][i]
+                if not sample:
+                    continue
+                v=np.asarray(sample["vertices"])
+                uv=v[:,:2]/v[:,2:]
+                lo,hi=uv.min(0),uv.max(0)
+                pad=.18*(hi-lo)
+                if np.count_nonzero(((xy>=lo-pad)&(xy<=hi+pad)).all(1)) < (2 if arm else 10):
+                    continue
+                z=np.median(points[:,2])
+                if arm and abs(np.max(points[:,2])/np.max(v[:,2])-1)>.04:
+                    continue
+                links.append(float(np.median(v[:,2])*factor(hand,i)/(z*factor(a,i))))
+            if len(links)==1 and .25<links[0]<4:
+                scales[-1]=links[0]
+        if any(s!=1 for s in scales):
+            a["escala_previa"]=scales
 
 
 def clean(v):
@@ -55,15 +239,16 @@ def camera_key(background, lens, depth, start=None):
     parts = [getattr(depth, k, None) for k in ("f", "D", "E", "scale")]
     code = hashlib.sha256(Path(S.__file__).read_bytes() + Path(Q.__file__).read_bytes()).hexdigest()
     return digest(code, lens.f, lens.c, [int(c) for c in lens.cuts], int(background["n"]),
-                 *(background[k] for k in ("tracks", "cls", "size")), *parts, *([start["R"], start["t"], start["zoom"]] if start else []))
+                 *(background[k] for k in ("tracks", "cls", "size")), *parts, *([background["zoom_digital"]] if "zoom_digital" in background else []),
+                 *([start["R"], start["t"], start["zoom"]] if start else []))
 
 
-def focal_once(background, lens, depth, cache, log=print):
+def focal_once(background, lens, depth, cache, log=print, known=None):
     import areas_solve as S
     from areas_sensor import load_part, save_part
     if cache is None or getattr(depth, "E", None) is None:
-        return S.proven_focal(background, lens, depth, log=log)
-    key = camera_key(background, lens, depth)
+        return S.proven_focal(background, lens, depth, log=log, known=known)
+    key = camera_key(background, lens, depth) + (f"-{known:.0f}" if known else "")
     path = Path(cache) / f"focal-{key}.npz"
     saved = load_part(path) if path.is_file() else None
     if saved and "focal" in saved:
@@ -71,7 +256,7 @@ def focal_once(background, lens, depth, cache, log=print):
         if value.shape == () and value.dtype.kind == "f" and (value == 0 or .3 * lens.f < value < 3.4 * lens.f):
             log("Prova da lente reaproveitada")
             return float(value) or None
-    result = S.proven_focal(background, lens, depth, log=log)
+    result = S.proven_focal(background, lens, depth, log=log, known=known)
     save_part(path, {"focal": result or 0.})
     return result
 
@@ -98,13 +283,14 @@ def camera_once(background, lens, depth, cache, log=print, start=None):
 def steady_ground(background, dense, world, cuts, notes):
     """Fundo sem gente e preso por trilhas religadas entre momentos distantes."""
     from areas_link import merge
-    from areas_target import movers
+    from areas_target import movers, without, exclude_arms
     people = [d for _, d in (world or {}).get("gente") or ()]
-    background = movers(background, people, cuts, notes)
+    background = exclude_arms(movers(background, people, cuts, notes))
     links = dense[2] if len(dense) > 2 else []
     if not len(links):
         return background
-    links = movers(dict(background, tracks=links, cls=np.zeros(len(links), int)), people, cuts, notes)["tracks"]
+    linked = without(dict(background, tracks=links, cls=np.zeros(len(links), int)), dense[0], notes)
+    links = exclude_arms(movers(linked, people, cuts, notes))["tracks"]
     return merge(background, links[np.isfinite(links[..., 0]).any(1)])
 
 
@@ -115,7 +301,12 @@ def second_look(camera, background, dense, world, lens, known, cache, read, log=
     if not (read and world and world.get("gente") and "depth_K" in world) or camera and held(camera["estado"]) >= .95 * n:
         return None
     from areas_back import camera as back_camera, rescue
-    found = rescue(read, background, dense[2] if dense and len(dense) > 2 else (), world, lens, known, cache, log)
+    links = dense[2] if dense and len(dense)>2 else ()
+    if len(links):
+        from areas_target import without, exclude_arms
+        linked=without(dict(background,tracks=links,cls=np.zeros(len(links),int)),dense[0],[])
+        links=exclude_arms(linked)["tracks"]
+    found = rescue(read, background, links, world, lens, known, cache, log)
     if not found:
         return None
     new = back_camera(found, lens, None)
@@ -124,14 +315,16 @@ def second_look(camera, background, dense, world, lens, known, cache, read, log=
     return found if held(new["estado"]) > before + .02 * n and new["tomadas"][0]["apoio"] >= .6 else None
 
 
-def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), points=(), world=None, log=print, cache=None, ground=None, modes=None, fine=None, control=None, auto=False, cuts=None, dense=None, scene=None, read=None):
+def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), points=(), world=None, log=print, cache=None, ground=None, modes=None, fine=None, control=None, auto=False, cuts=None, dense=None, scene=None, read=None, options=Options(), reference=(), preliminary=None):
     import areas_solve as S
     given = dict(focal=focal, surfaces=surfaces, points=points, world=world, log=log, cache=cache, ground=ground, modes=modes,
-                 fine=fine, control=control, auto=auto, cuts=cuts, dense=dense, read=read)
+                 fine=fine, control=control, auto=auto, cuts=cuts, dense=dense, read=read, options=options, reference=reference)
     source = "informada" if focal else "padrão"
     if not focal and world and "depth_K" in world:
-        focal, source = S.image_focal(world, data["size"]), "imagem"
-    if scene:
+        focal = image_lens(world, data["size"])
+        if focal:
+            source = "imagem"
+    if scene and source != "informada":
         focal, source = scene["focal"], "cena"
     lens = S.Lens(data["size"], focal)
     lens.provisional = source != "informada"
@@ -141,7 +334,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
     for f in [b[0] for b in surfaces] + [q[0] for p in points for q in p]:
         if not 0 <= int(f) < n:
             raise ValueError(f"O quadro {f} está fora do trecho (0 a {n-1})")
-    face = S.solve_face(data, lens) if {"rosto", "maos", "corpo"} & set(areas) or world or points or surfaces else None
+    face = S.solve_face(data, lens, recovery=options.recovery) if {"rosto", "maos", "corpo"} & set(areas) or world or points or surfaces else None
     if "rosto" in areas:
         if face:
             out["Rosto"] = face
@@ -156,7 +349,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             background = without(background, dense[0], notes)
             background = steady_ground(background, dense, world, lens.cuts, notes)
         found = (scene or {}).get("fundo")
-        right = focal_once(background, lens, depth, cache, log) if source == "imagem" else None
+        right = focal_once(background, lens, depth, cache, log, data.get("lente_arquivo")) if source == "imagem" else None
         if right:
             log(f"Lente corrigida pela prova: {lens.f:.0f} para {right:.0f} px")
             return solve(data, areas, scene=dict(focal=right, vez=1), **given)
@@ -164,8 +357,15 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             from areas_back import camera as back_camera
             c = back_camera(found, lens, depth)
             background = dict(background, tracks=found["tracks"], cls=np.zeros(len(found["tracks"]), int))
+            background.pop("indice_original", None)
         else:
-            c = camera_once(background, lens, depth, cache, log, (scene or {}).get("camera"))
+            if (preliminary is not None and scene is None and depth is None and background is data
+                    and preliminary[0]==lens.f and preliminary[1]==tuple(lens.cuts)
+                    and S.camera_background(data,lens,None) is data):
+                c = preliminary[2]
+                log("Câmera simples: ajuste inicial reaproveitado")
+            else:
+                c = camera_once(background, lens, depth, cache, log, (scene or {}).get("camera"))
             found = second_look(c, background, dense, world, lens, source == "informada", cache, read, log)
             if found:
                 return solve(data, areas, scene=dict(focal=found["focal"], vez=2, fundo=found), **given)
@@ -202,11 +402,11 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         if dense:
             dense = (Z.flat_rows(dense[0], zoom, lens.c), *dense[1:])
         if face:
-            face = S.solve_face(data, lens) or face
+            face = S.solve_face(data, lens, recovery=options.recovery) or face
             if "Rosto" in out:
                 out["Rosto"] = face
     if "maos" in areas:
-        hands = S.solve_hands(data, lens)
+        hands = S.solve_hands(data, lens, recovery=options.recovery)
         if face and "faces_extra" not in data:
             S.link_hands(face, hands, lens, float(data["fps"]))
         if depth:
@@ -215,14 +415,32 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             out[f"Mao_{i+1}"] = h
         if not hands:
             notes.append("Mãos não localizadas")
+    manual = None
+    if read and options.recovery != "off" and (surfaces or points):
+        from areas_manual_recovery import ManualRecovery
+        frames, scale = read()
+        if len(frames) != n:
+            raise ValueError("A leitura das marcas não corresponde ao trecho")
+        manual = ManualRecovery(frames, scale, lens.cuts)
+
     for i, (f, *box) in enumerate(surfaces):
+        f = int(f)
         near = float(np.median(face["t"][:, 2])) if face else None
-        out[f"Superficie_{i+1}"] = S.solve_surface(data, lens, int(f), box, near)
+        proof = manual.surface(f, box) if manual is not None else None
+        if proof is not None and zoom is not None:
+            proof.tracks = Z.flat(proof.tracks, zoom[None,:,None], lens.c)
+            box = [*Z.flat(box[:2],zoom[f],lens.c), *list(np.asarray(box[2:])/zoom[f])]
+        out[f"Superficie_{i+1}"] = S.solve_surface(data, lens, f, box, near, evidence=proof)
     for i, anchors in enumerate(points):
-        out[f"Ponto_{i+1}"] = S.solve_point(data, lens, anchors, face)
+        proof = manual.point(anchors) if manual is not None else None
+        if proof is not None and zoom is not None:
+            proof.position = Z.flat(proof.position, zoom[:,None], lens.c)
+        out[f"Ponto_{i+1}"] = S.solve_point(data, lens, anchors, face, evidence=proof)
     if "corpo" in areas:
-        body = S.solve_body(data, lens, depth, None if "faces_extra" in data else face)
-        if body:
+        body = S.solve_body(data, lens, depth, None if "faces_extra" in data else face, recovery=options.recovery)
+        if body and hand_only_pose(body, out):
+            notes.append("Mão em primeiro plano sem confirmação do corpo")
+        elif body:
             out["Corpo"] = body
         else:
             notes.append("Corpo não localizado")
@@ -230,12 +448,12 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         notes.append("Numeração por duração. Vínculos candidatos apenas nos intervalos indicados")
         for i, f in enumerate(data["faces_extra"], 2):
             if "rosto" in areas:
-                other = S.solve_face(dict(data, face=f), lens)
+                other = S.solve_face(dict(data, face=f), lens, recovery=options.recovery)
                 if other:
                     out[f"Rosto_{i}"] = other
         if "corpo" in areas:
             for i, (b, w, sc) in enumerate(zip(data["bodies_extra"], data["worlds_extra"], data["scores_extra"]), 2):
-                other = S.solve_body(dict(data, body=b, body_world=w, body_score=sc), lens, depth)
+                other = S.solve_body(dict(data, body=b, body_world=w, body_score=sc), lens, depth, recovery=options.recovery)
                 if other:
                     out[f"Corpo_{i}"] = other
     if depth and "Camera" in out:
@@ -252,16 +470,25 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             name = row["nome"]
             count[name] = count.get(name, 0) + 1
             plan.append((f"{name.replace(' ', '_').capitalize()}_{count[name]}", row))
+        from areas_static import static_target
+        originals = dict(zip((key for key,_ in plan), raw_rows))
         object_tracks = {key: raw.get("trilhas") for (key, _), raw in zip(plan, raw_rows)}
         for key, row in sorted(plan, key=lambda p: p[1]["nome"] in HANDS):      # a mão usa o objeto que ela segura
-            out[key] = solve_target(row, lens, depth, faces, out.get("Camera"), done)
-            check = firm(out[key], lens, row, log)      # antes das mãos: elas usam a distância do objeto que seguram
+            fixed = None
+            if options.solids and row["nome"] not in options.flexible and (modes or {}).get(key,"auto")=="auto":
+                fixed = static_target(originals[key], row, out.get("Camera"), lens)
+            out[key] = fixed or solve_target(row, lens, depth, faces, out.get("Camera"), done,
+                                    solids=options.solids, deformable=options.deformable,
+                                    force_deformable=row["nome"] in options.flexible, recovery=options.recovery)
+            if "recuperacao" in row:
+                out[key]["recuperacao"] = row["recuperacao"]
+            check = None if fixed else firm(out[key], lens, row, log)      # antes das mãos: elas usam a distância do objeto que seguram
             if check:
                 firmed[key] = check
             done.append((row, out[key]))
         if "Rosto" in out and "faces_extra" not in data:
             from areas_target import follow_head
-            follow_head(out["Rosto"], [a for k, a in out.items() if a.get("origem_rotacao") and a["origem_rotacao"].count("rosto")])
+            follow_head(out["Rosto"], [a for k, a in out.items() if a.get("origem_rotacao") and a["origem_rotacao"].count("rosto")], recovery=options.recovery)
         notes += dense[1]
     elif world and world["names"]:
         count = {}
@@ -279,6 +506,10 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         empty = [x for x, _ in world["names"] if x not in count]
         if empty:
             notes.append("Não apareceu no trecho: " + ", ".join(empty))
+    if options.recovery != "off":
+        from areas_continuity import ease_anatomy
+        for area in out.values():
+            ease_anatomy(area, lens.cuts, lens.f)
     if zoom is not None:
         out = {k: Z.to_contract(a, zoom, lens.c) for k, a in out.items()}
         data, depth = seen, plain_depth
@@ -301,9 +532,14 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         classify(space(result,data,depth),modes,object_tracks)
     distance_depth=S.Depth(fine,lens,n) if fine else depth
     def place():
-        if auto and "Camera" in out:
+        if "Camera" in out and (auto or options.recovery != "off"):
             from areas_cycle import changing_targets
-            changing_targets(result)
+            if auto:
+                changing_targets(result)
+            else:
+                selected = {k: a for k, a in out.items() if k in ("Camera", "Cenario") or
+                            (a.get("movimento") == "rigido" and (a.get("recuperacao") or {}).get("ligadas"))}
+                changing_targets(dict(result, areas=selected))
         apply_fixed(result)
         calibrate(result,distance_depth)
     place()
@@ -327,29 +563,102 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         refine_feet(result)
     if world and world.get("compartilhar"):
         result["polimento"]={"correcoes":changes,"objetos":firmed}
+    if options.maps and ("Camera" in out or reference):
+        from areas_maps import combine, landmarks
+        views = landmarks(result, data, depth, raw_rows)
+        combine(result, views, reference)
+    if manual is not None:
+        from areas_continuity import bridge_marks
+        planes = [(key,a) for key,a in out.items() if a.get("tipo")=="superficie"]
+        for _,area in planes:
+            bridge_marks(result, area)
+        for area in out.values():
+            if area.get("tipo")=="ponto":
+                bridge_marks(result, area, planes=planes if options.share else ())
+    if dense and options.recovery != "off" and options.share and options.solids:
+        from areas_continuity import bridge_ball
+        for (key, _), raw in zip(plan, raw_rows):
+            if out[key].get("forma_rigida") == "esfera":
+                bridge_ball(result, out[key], raw)
+    if dense and options.solids:
+        from areas_static import local_anchors
+        for (key, _), raw in zip(plan, raw_rows):
+            area = out[key]
+            if (area.get("modelo_cenario") or raw["nome"] in options.flexible
+                    or (modes or {}).get(key,"auto") != "auto"
+                    or any(x.get("estado")=="fixo" for x in area.get("fixo",[]) )):
+                continue
+            anchors = local_anchors(raw, out.get("Camera"), lens)
+            if anchors:
+                area["ancoras_locais"] = anchors
+        partial_parts(result, ((key,raw) for (key,_),raw in zip(plan,raw_rows)))
     return result
 
 
-def save(result, path):
+def save(result, path, *, solids=True, cache=None, video=None):
+    from areas_place import bake_solids
+    from areas_quality import audit
     slim = {**result, "areas": {k: {a: b for a, b in v.items() if a not in ("obs", "X", "d")}
                                 for k, v in result["areas"].items()}}
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(clean(slim), ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+    payload = bake_solids(clean(slim), enabled=solids)
+    if solids and cache:
+        import areas_profiles
+        areas_profiles.attach(payload,cache)
+        if video:
+            import areas_perspective, cv2
+            try:
+                areas_perspective.refine(payload,cache,video)
+                import areas_oblique
+                areas_oblique.apply(payload,cache)
+            except (ValueError, KeyError, IndexError, OSError, cv2.error) as exc:
+                payload.setdefault("avisos", []).append("Linhas indisponíveis · "+type(exc).__name__)
+    if solids:
+        from areas_static import ease_anchor_edges
+        ease_anchor_edges(payload)
+        if cache and payload.get("opcoes",{}).get("recuperacao") != "off":
+            from areas_static import recover_entry, refine_anchor_views
+            recover_entry(payload,cache)
+            refine_anchor_views(payload,cache)
+    if any(a.get("malha_parcial") for a in payload["areas"].values()):
+        partial_scales(payload)
+        from areas_skin import attach
+        from areas_sensor import MODELS
+        attach(payload, MODELS / "sam3d-body-6bit" / "model.safetensors")
+        import areas_handstable
+        areas_handstable.stabilize(payload)
+    for area in payload["areas"].values():
+        if "estado" in area and area.get("tipo") not in (None, "cenario"):
+            area["validacao"] = audit(area)
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
     os.replace(tmp, path)
+    return payload
 
 
 def summary(result):
     rows = []
     for name, a in result["areas"].items():
-        e = [v for v in a.get("erro_px", []) if v is not None]
         if a["tipo"] == "cenario":
             rows.append(f"{name}: {len(a['pontos'])} pontos em 3D")
             continue
-        rows.append(f"{name}{' (' + a['movimento'] + ')' if 'movimento' in a else ''}: {sum(s in ('medida', 'textura', 'marcada') for s in a['estado'])}/{sum(s != 'ausente' for s in a['estado'])} quadros medidos"
-                    + (f", {k} só pela detecção" if (k := a['estado'].count('detectada')) else "")
-                    + (f", giro estimado em {k}" if (k := sum(o in ("ligacao", "corpo") and s_ == "detectada" for o, s_ in zip(a.get("origem_rotacao", []), a["estado"]))) else "")
-                    + (f", erro mediano {np.nanmedian(np.array(e, float)):.2f} px" if e else ""))
+        from areas_quality import audit
+        q = a.get("validacao") or audit(a)
+        e = q["residuos"]["medidos"]
+        pieces = [f"{q['medidos']} medidos em {q['total']} quadros"]
+        if e["amostras"]:
+            pieces.append(f"erro mediano das medidas {e['mediana_px']:.2f} px (n={e['amostras']})")
+        for field, label in (("deteccoes", "só detecção"), ("retomados", "retomados"), ("reobservados", "reaparecimentos sem identidade confirmada"),
+                             ("estimados", "estimados"), ("ausentes", "ausentes"), ("incertos", "incertos")):
+            if q.get(field):
+                pieces.append(f"{q[field]} {label}")
+        if q.get("apoio_mao"):
+            pieces.append(f"{q['apoio_mao']} das estimativas apoiadas na mão")
+        if q["fora_da_tela"]:
+            pieces.append(f"{q['fora_da_tela']} das estimativas fora do quadro")
+        if a.get("movimento") == "organico":
+            pieces.append("profundidade estimada")
+        rows.append(f"{name}: " + ", ".join(pieces))
     for a in result["mundo"].get("alinhamento", []):
         rows.append(f"Chão, tomada {a['tomada'] + 1}: {a['estado']}" + (f". {a['aviso']}" if a["aviso"] else ""))
     return rows + result["avisos"]
@@ -366,7 +675,19 @@ def main(argv=None):
     p.add_argument("--superficie", action="append", default=[], help="quadro:x,y,largura,altura em pixels; quadro 0 = início do trecho")
     p.add_argument("--ponto", action="append", default=[], help="quadro:x,y; mais marcas do mesmo ponto separadas por ;")
     p.add_argument("--qualidade", default="leve", choices=["leve", "padrao", "maxima"])
-    p.add_argument("--mascaras"); p.add_argument("--focal", type=float); p.add_argument("--cache")
+    p.add_argument("--mascaras"); p.add_argument("--cache")
+    lens = p.add_mutually_exclusive_group()
+    lens.add_argument("--focal", type=float)
+    lens.add_argument("--focal-mm", type=float, help="Equivalente em sensor de 36 mm no lado maior")
+    p.add_argument("--perfil", choices=tuple(PROFILES), default="auto")
+    p.add_argument("--recuperacao", choices=["auto", "dense", "off"], default="auto")
+    p.add_argument("--flexivel", action="append", default=[])
+    p.add_argument("--sem-solidos", action="store_true")
+    p.add_argument("--sem-deformaveis", action="store_true")
+    p.add_argument("--sem-apoios", action="store_true")
+    maps = p.add_mutually_exclusive_group()
+    maps.add_argument("--sem-mapas", action="store_true")
+    maps.add_argument("--referencia", help="JSON de um tracking de outra câmera")
     p.add_argument("--alvo", action="append", type=json.loads, default=[],
                    help='JSON repetível, ex. {"id":"Corpo","lado":"esquerda","articulacao":"punho"} ou {"tipo":"objeto","quadro":0,"clique":[120,80]}')
     p.add_argument("--ciclo",choices=["nao","controle","auto"],default="nao",
@@ -375,6 +696,17 @@ def main(argv=None):
     p.add_argument("--movimento", action="append",default=[],help="ID=auto|fixo|movel, repetível")
     p.add_argument("--chao", default="auto", help="auto, nao ou o nome de uma superfície marcada, ex. Superficie_1")
     a = p.parse_args(argv)
+    discover = a.automatico or a.perfil != "auto"
+    names, explicit, forced = labels(a.nomes, a.perfil, discover, a.flexivel)
+    options = Options(not a.sem_solidos, not a.sem_deformaveis, forced, a.recuperacao,
+                      not a.sem_apoios, not a.sem_mapas)
+    reference = ()
+    if a.referencia:
+        from areas_maps import reference as load_reference
+        if "camera" not in a.areas:
+            p.error("Inclua a câmera para unir mapas")
+        reference = load_reference(a.referencia)
+    focal_pixels((1, 1), a.focal, a.focal_mm)  # valida antes da leitura cara
     modes={}
     for item in a.movimento:
         name,_,mode=item.rpartition("=")
@@ -391,52 +723,63 @@ def main(argv=None):
     def stage(number):
         if os.getenv("TRACK_STUDIO_PROGRESS") == "1":
             print(f"STUDIO_STAGE={number}", flush=True)
+    from areas_progress import report
     stage(1)
-    discover = a.automatico and not a.nomes
     data = read_once(a.video, a.inicio, a.quadros, a.qualidade, a.mascaras, a.cache, people=a.pessoas,
-                     body=discover or "corpo" in a.areas, defer_keys=True, retain_keys=bool(a.automatico or a.nomes or {"camera","profundidade"} & set(a.areas)))
+                     body=discover or "corpo" in a.areas, defer_keys=True, retain_keys=bool(names or {"camera","profundidade"} & set(a.areas)))
+    a.focal = focal_pixels(data["size"], a.focal, a.focal_mm)
     control=None
     if a.ciclo!="nao":
         from areas_cycle import split
         data,control=split(data)
+    data["lente_arquivo"] = file_lens(a.video, data["size"])
+    report("Leituras disponíveis · quadros|Available · frames",int(data["n"]),int(data["n"]))
     stage(2)
     u = time.time()
     world = None
     import areas_solve
-    cuts = areas_solve.find_cuts(data)
-    deep = a.automatico or control is not None or "profundidade" in a.areas or bool(a.nomes)
+    cuts, punch = areas_solve.digital_zooms(data, areas_solve.find_cuts(data))
+    if punch is not None:
+        data["zoom_digital"], data["cortes"] = punch, np.array(cuts, int)
+        jumps = [int(f) for f in np.flatnonzero(np.diff(punch)) + 1]
+        print("Zoom digital: " + ", ".join(f"quadro {f}, {punch[f] / punch[f - 1]:.2f}x" for f in jumps), flush=True)
+    preliminary = None
+    deep = bool(names or reference or control is not None or "profundidade" in a.areas)
     if "camera" in a.areas and not deep:
         # Giro e zoom não explicam o fundo? Então a câmera anda, e a profundidade é necessária.
         lens = areas_solve.Lens(data["size"], a.focal)
         lens.cuts = cuts
-        c = areas_solve.solve_camera(data, lens)
+        flat, _, punch = areas_solve.undigital(data)
+        c = areas_solve.digital(areas_solve.solve_camera(flat, lens), punch)
         e = [v for v in c["erro_px"] if v is not None] if c else []
         deep = not e or np.median(e) > .6
+        if not deep:
+            preliminary = (lens.f,tuple(cuts),c)
     if deep:
-        from areas_sensor import world_once, COMMON
-        names = [x for y in a.nomes for x in (COMMON if y == "comuns" else [y])]
-        if a.automatico and not names:
-            names = ["can","cell phone","hand","head","person","bottle","cup","ball","book","laptop","box","bag","microphone","car","animal","toy","tool"]
-        from areas_sensor import SAM_NAMES, plain
+        from areas_sensor import world_once
         from areas_target import look_at, PEOPLE
         # Quem se mexe não pode firmar a câmera: gente é procurada junto, sem virar área.
-        asked = {SAM_NAMES.get(plain(x), x.strip()) for x in names}
-        world = world_once(data, a.video, cuts, [*names, *(PEOPLE if names else ())], cache=a.cache, look_frames=look_at(int(data["n"]), cuts) if names else None)
+        asked = set(names)
+        world = world_once(data, a.video, cuts, [*names, *(PEOPLE if names else ())], cache=a.cache, look_frames=look_at(int(data["n"]), cuts) if names else None, map_views=options.maps and "camera" in a.areas)
         world["gente"] = [(x, d) for x, d in world["names"] if x in PEOPLE]
         world["names"] = [(x, d) for x, d in world["names"] if x in asked]
-        if a.automatico and not a.nomes:
-            world["compartilhar"] = True
+        world["compartilhar"] = options.share and bool(names)
+        if discover:
             # Evitar rastrear ruído de uma única busca e duplicar braço/pessoa.
             def reliable(d):
                 hits = {int(r[0]) for r in d["obj"] if r[2] >= .75}
                 return len(hits) >= min(2,len(d["frames"]))
-            found = [(x,d) for x,d in world["names"] if reliable(d)]
-            if body_evidence(data):
+            found = [(x,d) for x,d in world["names"] if x in explicit or reliable(d)]
+            unseen = body_unseen(data, [*world["names"], *world["gente"]])
+            if unseen:
+                print("Automático: esqueleto descartado, a imagem não mostra cabeça nem tronco")
+                a.areas = [x for x in a.areas if x != "corpo"]      # a tela pede corpo sempre; sem ninguém à vista, não há o que montar
+            if body_evidence(data) and not unseen:
                 a.areas = list(dict.fromkeys([*a.areas,"corpo","rosto","maos"]))
                 print("Automático: esqueleto com refinamento de partes e objetos independentes")
-                world["names"] = [(x,d) for x,d in found if x!="person"]
+                world["names"] = [(x,d) for x,d in found if x!="person" or x in explicit]
             else:
-                world["names"] = [(x,d) for x,d in found if x!="person" or not any(k in ("head","hand") for k,_ in found)]
+                world["names"] = [(x,d) for x,d in found if x!="person" or x in explicit or not any(k in ("head","hand") for k,_ in found)]
     def look(frames=None, floor=False):
         """Consulta a imagem só quando a geometria já achou um plano. Com quadros, procura piso e mesa neles; floor: todo tipo de piso."""
         from areas_align import GROUND, LEVEL
@@ -448,7 +791,11 @@ def main(argv=None):
     def plumb(result):
         from areas_gravity import up_by_shot
         try:
-            return up_by_shot(result, a.video, plumb.early)
+            from areas_gravity import segments
+            from areas_perspective import background_lines
+            def stationary(video,frames):
+                return background_lines(result,a.cache or areas_host.cache(),frames,segments(video,frames))
+            return up_by_shot(result, a.video, plumb.early, lines=stationary)
         except (RuntimeError, ValueError, OSError) as e:    # sem o modelo o chão segue como antes
             print(f"Horizonte não medido na imagem: {e}")
     from areas_gravity import Early
@@ -458,24 +805,35 @@ def main(argv=None):
     dense = None
     if world and world["names"]:
         from areas_target import prepare
-        dense = prepare(a.video, int(data["first"]), int(data["n"]), world["names"], a.cache or Path.home() / "Library/Caches/MOVto3D", cuts, people=world["gente"],
+        report("Segmentação e trajetórias|Segmentation and trajectories")
+        dense = prepare(a.video, int(data["first"]), int(data["n"]), world["names"], a.cache or areas_host.cache(), cuts, people=world["gente"],
                         body=(data["body"], data["body_world"], data["body_score"]) if "corpo" in a.areas else None,
-                        way=(data["tracks"], data["cls"], data["size"]), alone=a.pessoas == 1)
+                        way=(data["tracks"], data["cls"], data["size"]), alone=a.pessoas == 1, recovery=options.recovery)
         if dense[3] is not None:        # o corpo sem as leituras de outra pessoa
             data["body"], data["body_world"], data["body_score"] = (x.astype(np.float32) for x in dense[3])
     def read():
         from areas_sensor import load_frames
         return load_frames(a.video, int(data["first"]), int(data["n"]), 1280)[:2]
     stage(3)
-    result = solve(data, a.areas, a.focal, boxes, points, world, ground=ground, modes=modes, fine=fine, control=control, cuts=cuts, auto=a.ciclo=="auto", cache=a.cache or Path.home() / "Library/Caches/MOVto3D", dense=dense, read=read)
-    stage(4)
+    report("Câmera, lente e movimentos|Camera, lens and motion")
+    result = solve(data, a.areas, a.focal, boxes, points, world, ground=ground, modes=modes, fine=fine, control=control, cuts=cuts, auto=a.ciclo=="auto", cache=a.cache or areas_host.cache(), dense=dense, read=read, options=options, reference=reference, preliminary=preliminary)
+    result["opcoes"] = dict(perfil=a.perfil, automatico=discover, nomes=names, flexiveis=forced,
+                            solidos=options.solids, deformaveis=options.deformable, mapas=options.maps,
+                            recuperacao=options.recovery, apoios=options.share, focal_mm=a.focal_mm)
     if discover and "Corpo" in result["areas"]:
         from areas_mesh import capture_body
         try:
-            capture_body(result,a.video,a.saida,a.cache or Path.home() / "Library/Caches/MOVto3D", data, world.get("gente") if world else None)
+            report("Reconstrução corporal|Body reconstruction")
+            capture_body(result,a.video,a.saida,a.cache or areas_host.cache(), data, world.get("gente") if world else None)
         except Exception as e:
             result["avisos"].append(f"Malha 3D indisponível: {e}")
             print(result["avisos"][-1])
+        from areas_unite import redundant
+        keep = {k for k in result["areas"] if k.split("_")[0].lower() in explicit} | set(modes)
+        if not a.alvo and (extra := redundant(result["areas"], keep)):
+            for name in extra:
+                del result["areas"][name]
+            print("Já no corpo, sem repetir: " + ", ".join(extra))
     if discover and "Camera" in result["areas"]:
         from areas_polish import partial_depth
         partial_depth(result)
@@ -487,8 +845,10 @@ def main(argv=None):
             target_states(result,result["alvos"])
     from areas_align import camera_distance
     camera_distance(result)
-    save(result, a.saida)
-    print("\n".join(summary(result)))
+    stage(4)
+    report("Geometria e gravação|Geometry and saving")
+    payload = save(result, a.saida, video=a.video, solids=options.solids, cache=a.cache or areas_host.cache())
+    print("\n".join(summary(payload)))
     print(f"Leitura {u-t:.1f} s, solução {time.time()-u:.1f} s")
 
 

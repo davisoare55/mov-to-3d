@@ -49,6 +49,11 @@ def test_environment_hides_callers_secrets(monkeypatch):
     assert "AWS_SECRET_ACCESS_KEY" not in env and "PYTHONPATH" not in env and env["HF_HUB_OFFLINE"] == "1"
 
 
+def test_environment_keeps_the_way_to_the_linux_driver(monkeypatch):
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/usr/lib64-nvidia")
+    assert engine.environment()["LD_LIBRARY_PATH"] == "/usr/lib64-nvidia"
+
+
 def test_outputs_never_replace_files(tmp_path):
     taken = tmp_path / "a.json"
     taken.touch()
@@ -63,9 +68,24 @@ def test_cli_tracks_and_prints_only_json(clips, fake_engine, tmp_path, capfd, mo
     monkeypatch.chdir(tmp_path)
     assert cli.main(["track", str(clips / "clip.mp4"), str(tmp_path / "r.json"), "--frames", "3"]) == 0
     out = json.loads(capfd.readouterr().out)
-    assert out["areas"]["Camera"] == dict(type="camera", measured=2, detected=0, estimated=1, absent=0, median_error_px=.4)
+    # The two observed errors are .2 and .4. The unmeasured middle frame is not a zero.
+    assert out["areas"]["Camera"] == dict(type="camera", measured=2, detected=0, estimated=1, absent=0, median_error_px=.3)
     assert cli.main(["track", str(clips / "clip.mp4"), str(tmp_path / "r.json")]) == 1
     assert "never replaced" in json.loads(capfd.readouterr().err.splitlines()[-1])["error"]
+
+
+@pytest.mark.parametrize("errors, expected", [
+    ([9, 1, None, 5, 3], 4),
+    ([None, 3, 8, 1], 3),
+    ([0, None], 0),
+    ([None, None], None),
+])
+def test_report_uses_median_of_available_observations(tmp_path, errors, expected):
+    result = tmp_path / "track.json"
+    camera = dict(tipo="camera", erro_px=errors, estado=["estimada" if e is None else "medida" for e in errors])
+    result.write_text(json.dumps(dict(formato=engine.FORMAT, tamanho=[64, 48], fps=30,
+                                      primeiro_quadro=0, quadros=len(errors), areas={"Camera": camera})))
+    assert engine.summarize(result)["areas"]["Camera"]["median_error_px"] == expected
 
 
 def test_model_must_match_size_and_hash(tmp_path):

@@ -117,5 +117,21 @@
   "size": 1746635267,
   "sha256": "0af0f7c5fa26c9668ebf39b8b151822587ea5bfb8a001d26653c2df9837e53b9",
   "license": "SAM License"
+ },
+ {
+  "path": "rtmo-m_16xb16-600e_body7-640x640-39e78cc4_20231211.zip",
+  "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmo/onnx_sdk/rtmo-m_16xb16-600e_body7-640x640-39e78cc4_20231211.zip",
+  "size": 82659451,
+  "sha256": "6b9d3be1323cc030444f731bbe593ea61f59b9481e23da2f8b60cb4b72136e16",
+  "license": "Apache-2.0",
+  "skip": "darwin"
+ },
+ {
+  "path": "rtmpose-m_simcc-hand5_pt-aic-coco_210e-256x256-74fb594_20230320.zip",
+  "url": "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-hand5_pt-aic-coco_210e-256x256-74fb594_20230320.zip",
+  "size": 51270352,
+  "sha256": "45c9e1aa21b8fe33859973c49bce4647645d312e7a226e398a42f9137d44a56d",
+  "license": "Apache-2.0",
+  "skip": "darwin"
  }
 ]

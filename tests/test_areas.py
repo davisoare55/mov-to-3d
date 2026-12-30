@@ -211,3 +211,23 @@ def test_body_mesh_export(tmp_path,monkeypatch):
     mesh.capture_body(data,"clip",path,tmp_path)
     assert body["mhr"]["quadros"]==3
     with pytest.raises(FileExistsError):mesh.capture_body(data,"clip",path,tmp_path)
+
+
+def test_camera_adaptive_guard(monkeypatch):
+    L=lens()
+    pts=np.random.default_rng(2).uniform([20,20],[900,1700],(60,1,2))
+    D=dict(tracks=np.repeat(pts,24,1),cls=np.full(60,S.FUNDO),n=24)
+    calls=[]
+    original=S.solve_time
+    def count(*args):
+        calls.append(1)
+        return original(*args)
+    monkeypatch.setattr(S,"solve_time",count)
+    fast=S.solve_camera(D,L)
+    assert 6<=len(calls)<12
+    full=S.solve_camera(D,L,adaptive=False)
+    np.testing.assert_allclose(fast["R"],full["R"],atol=1e-7)
+    calls.clear()
+    L.cuts=[12]
+    S.solve_camera(D,L)
+    assert len(calls)==12

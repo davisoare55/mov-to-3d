@@ -15,6 +15,9 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 
+import areas_cpu
+from areas_clip import seek
+
 SIDE = 512
 BATCH = 4
 
@@ -33,6 +36,41 @@ def load(folder):
     raw = mx.load(str(folder / "model.safetensors"))    # o leitor pula o viés de k_proj, que na versão compacta é usado
     model.load_weights([(k + ".biases", raw[k + ".biases"]) for k in bits if k.endswith(".k_proj")], strict=False)
     model.eval()
+    return swift(model) if roomy() else areas_cpu.dense(model)
+
+
+def roomy(need=5):
+    """Placa NVIDIA com memória para os pesos abertos? No Mac e no processador o caminho é outro."""
+    if sys.platform == "darwin" or areas_cpu.active():
+        return False
+    try:
+        d = mx.device_info()
+        return d.get("total_memory", d.get("memory_size", 0)) >= need * 1e9
+    except (AttributeError, RuntimeError):
+        return False
+
+
+def swift(model):
+    """Os pesos compactos abertos em 16 bits, para a placa não desfazer a compactação a cada conta.
+
+    A malha muda em média 0,3 mm, o mesmo que ela já muda conforme o tamanho do lote.
+    """
+    from mlx.utils import tree_flatten, tree_map, tree_unflatten
+    swap = []
+    for name, m in tree_flatten(model.leaf_modules(), is_leaf=nn.Module.is_module):
+        if isinstance(m, nn.QuantizedLinear):
+            new = nn.Linear(1, 1, "bias" in m)
+            new.weight = mx.dequantize(m.weight, m.scales, m.get("biases"), m.group_size, m.bits).astype(mx.float16)
+            if "bias" in m:
+                new.bias = m.bias
+            swap.append((name, new))
+    model.update_modules(tree_unflatten(swap))
+    for b in model.backbone.blocks:
+        b.half = mx.float16
+        for part in (b.attention, b.mlp):
+            part.update(tree_map(lambda v: v.astype(mx.float16), part.parameters()))
+    mx.eval(model.parameters())
+    mx.clear_cache()
     return model
 
 
@@ -76,9 +114,10 @@ def main():
     job, start = json.loads(Path(sys.argv[1]).read_text()), time.time()
     rows = sorted(job["linhas"])
     model = load(job["pesos"])
+    batch = 2 * BATCH if roomy(7) and mx.device_info().get("free_memory", 0) > 4e9 else BATCH      # livre depois de carregar
     only = np.load(job["recorte"])["m"] if job.get("recorte") else None
     cap, at, frame = cv2.VideoCapture(job["video"]), 0, None
-    cap.set(cv2.CAP_PROP_POS_FRAMES, job["primeiro"])
+    seek(cap, job["primeiro"], job["video"])
     mesh, joints, wait, pose, origin = [], [], [], [], []
 
     def flush():
@@ -90,6 +129,8 @@ def main():
             joints.extend(k)
             wait.clear()
             mx.clear_cache()
+            from areas_progress import report
+            report("Malha corporal · vistas|Body mesh · views",len(mesh),len(rows))
             print(f"CORPO={len(mesh)}/{len(rows)}", flush=True)
     for i, r in enumerate(rows):
         while at <= r[0]:
@@ -98,7 +139,7 @@ def main():
             if not ok:
                 raise ValueError("O vídeo tem menos quadros que o pedido")
         wait.append((frame if only is None else alone(frame, only[i]), r))
-        if len(wait) == BATCH:
+        if len(wait) == batch:
             flush()
     flush()
     rig = {k:np.array(getattr(model.head_pose.body_model,k).astype(mx.float32)) for k in ("joint_parents","vert_indices","skin_indices","skin_weights")}

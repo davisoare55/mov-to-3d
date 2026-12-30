@@ -12,6 +12,8 @@ import tempfile
 import cv2
 import numpy as np
 
+import areas_host
+
 MODEL = "sam3d-body-6bit"
 MATCH = .5          # sobreposição mínima entre a malha e o recorte da pessoa; abaixo disso a malha é descartada
 
@@ -28,7 +30,7 @@ def bodies(video, first, rows, cache, log=print, full=False, only=None):
     path = Path(cache) / f"corpo3d-{digest(rows, str(Path(video).resolve()), stat.st_size, stat.st_mtime_ns, first, code.read_text(), *(() if only is None else (only,)))}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
-        python = os.environ.get("MOV_TO_3D_SAM31_PYTHON", str(here.parents[2] / ".venv-sam31/bin/python"))
+        python = str(areas_host.vision_python())
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             extra = {}
@@ -37,7 +39,7 @@ def bodies(video, first, rows, cache, log=print, full=False, only=None):
                 extra["recorte"] = str(tmp / "m.npz")
             (tmp / "j.json").write_text(json.dumps(dict(**extra, video=str(video), primeiro=int(first), linhas=[[int(r[0]), *map(float, r[1:])] for r in rows],
                                                         pesos=str(folder), saida=str(tmp / "o.npz"))))
-            r = subprocess.run([python, str(code), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
+            r = subprocess.run([python, str(code), str(tmp / "j.json")], stdout=None if os.getenv("TRACK_STUDIO_PROGRESS")=="1" else subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=None, env=areas_host.vision_env())
             if r.returncode:
                 raise RuntimeError(r.stderr.strip()[-400:])
             with np.load(tmp / "o.npz") as o:
@@ -204,6 +206,7 @@ def capture_body(result, video, output, cache, data=None, found=None):
     if z is None:raise RuntimeError("Pesos do SAM 3D Body indisponíveis")
     if z["pose"].shape!=(len(rows),127,8) or not all(np.isfinite(z[k]).all() for k in ("pose","origin","malha")):
         raise ValueError("Pose 3D incompleta")
+    interpolated = []
     if "polimento" in result:
         from areas_polish import mesh
         result["polimento"]["malha"]=mesh(z,result["mundo"]["tomada"])
@@ -213,7 +216,8 @@ def capture_body(result, video, output, cache, data=None, found=None):
         except (ValueError,np.linalg.LinAlgError,cv2.error) as error:
             print(f"Corpo: ajuste conjunto ignorado ({error})")
         from areas_polish import bridge_mesh
-        z, result["polimento"]["oclusoes"] = bridge_mesh(z, result["mundo"]["tomada"], body["estado"])
+        z, interpolated = bridge_mesh(z, result["mundo"]["tomada"], body["estado"])
+        result["polimento"]["oclusoes"] = interpolated
         from areas_unite import unite
         z=unite(result,z)
         from areas_align import sole_reference
@@ -241,7 +245,10 @@ def capture_body(result, video, output, cache, data=None, found=None):
         checksum = hashlib.sha256()
         for buf in iter(lambda: stream.read(1048576), b""):
             checksum.update(buf)
-    body["mhr"]=dict(sha256=checksum.hexdigest(),arquivo=dest.name,quadros=len(z["malha"]),articulacoes=127,rotacao="xyzw global MHR",estado="estimada")
+    body["mhr"]=dict(sha256=checksum.hexdigest(),arquivo=dest.name,quadros=len(z["malha"]),articulacoes=127,
+                     rotacao="xyzw global MHR",estado="estimada",
+                     quadros_interpolados=interpolated,
+                     quadros_modelo=[int(row[0]) for row in rows])
 
 
 def knee_support(z, shots, visible):

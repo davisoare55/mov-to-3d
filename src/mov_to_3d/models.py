@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import urllib.request
 
@@ -11,8 +12,10 @@ from .engine import models_dir
 CHUNK = 1 << 20
 
 
-def catalog():
-    return json.loads(Path(__file__).with_name("models.json").read_text())
+def catalog(system=sys.platform):
+    """Files this system uses. macOS reads bodies and hands with Vision and skips the replacements."""
+    rows = json.loads(Path(__file__).with_name("models.json").read_text())
+    return [m for m in rows if m.get("skip") != system]
 
 
 def digest(path):

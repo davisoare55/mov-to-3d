@@ -61,7 +61,13 @@ def montar_gaussianos(path, group, frames):
                 if isinstance(v, (int, float)): s.default_value = v
                 else: link(v, s)
             return q.outputs[0]
-        now = math_("SUBTRACT", new("GeometryNodeInputSceneTime").outputs["Frame"], frames[0])
+        if all(b - a == 1 for a, b in zip(frames, frames[1:])):
+            now = math_("SUBTRACT", new("GeometryNodeInputSceneTime").outputs["Frame"], frames[0])
+        else:       # passo variável: o relógio dos gaussianos conta quadros do vídeo, não da cena
+            clock = new("ShaderNodeValue")
+            clock.name = "Relógio"
+            key(g, clock.outputs[0].path_from_id("default_value"), frames, range(len(frames)))
+            now = clock.outputs[0]
         dt = math_("SUBTRACT", now, named("instante", "FLOAT"))
         x = math_("DIVIDE", dt, math_("MAXIMUM", named("duracao", "FLOAT"), 1e-4))
         fade = math_("EXPONENT", math_("MULTIPLY", math_("MULTIPLY", x, x), -.5))

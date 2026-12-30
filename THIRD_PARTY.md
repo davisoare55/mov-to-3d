@@ -7,6 +7,7 @@ The code of this project is GPL-3.0-or-later. **Models are not part of this repo
 | Model | Used for | Licence |
 | --- | --- | --- |
 | [MediaPipe](https://github.com/google-ai-edge/mediapipe) face, hand and pose | People | Apache-2.0 |
+| [RTMO and RTMPose](https://github.com/open-mmlab/mmpose) medium, outside macOS only | Second reading of bodies and hands | Apache-2.0 |
 | [SAM 2.1](https://github.com/facebookresearch/sam2) tiny | Following a mask | Apache-2.0 |
 | [SAM 3.1](https://github.com/facebookresearch/sam3), [MLX conversion](https://huggingface.co/appautomaton) | Finding objects by name | [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) |
 | [SAM 3D Body](https://github.com/facebookresearch/sam-3d-body), [MLX 6-bit conversion](https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit) | Body mesh | [SAM License](https://github.com/facebookresearch/sam-3d-body/blob/main/LICENSE); MHR body model Apache-2.0 |

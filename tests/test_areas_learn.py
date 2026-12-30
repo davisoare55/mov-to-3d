@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mov_to_3d_engine"))
 torch = pytest.importorskip("torch")
-if not torch.backends.mps.is_available():
+GPU = "mps" if torch.backends.mps.is_available() else "cuda"
+if GPU == "cuda" and not torch.cuda.is_available():
     pytest.skip("precisa da placa de vídeo", allow_module_level=True)
 import areas_film as F
 import areas_gaussians as G
@@ -24,23 +25,28 @@ def cloud(k=300, seed=0):
                 color=r.uniform(.1, .9, (k, 3)), opacity=r.uniform(.3, .9, k))
 
 
-def test_placa_igual_a_referencia():
-    cam = camera()
-    view, scene = L.Views(cam, "mps"), L.Scene(cloud(), None, "mps")
+def test_mesma_imagem_e_gradiente_em_qualquer_placa():
+    """O Windows (NVIDIA ou processador) precisa desenhar e aprender igual ao Metal do Mac."""
     out = []
-    for paint in (L.draw, L.draw_slow):
-        for v in scene.p.values():
-            v.grad = None
-        image, cover = paint(view, 2, *scene.at(2))
-        (image * torch.linspace(0, 1, 64, device="mps")[None, :, None]).sum().backward()
-        out.append((image.detach().cpu().numpy(), {k: v.grad.cpu().numpy().ravel() for k, v in scene.p.items()}))
-    assert np.abs(out[0][0] - out[1][0]).max() < .05
-    for k in out[0][1]:
-        assert np.corrcoef(out[0][1][k], out[1][1][k])[0, 1] > .99, k
+    for dev in (GPU, "cpu"):
+        view, scene = L.Views(camera(), dev), L.Scene(cloud(3000), None, dev)
+        image, cover = L.draw(view, 2, *scene.at(2))
+        (image * torch.linspace(0, 1, 64, device=dev)[None, :, None] + cover[..., None]).sum().backward()
+        weight = L.draw(view, 2, *(x.detach() for x in scene.at(2)), weight=True)
+        out.append(dict({k: v.grad.cpu().numpy() for k, v in scene.p.items()}, imagem=image.detach().cpu().numpy(), peso=weight.cpu().numpy()))
+    for k, a in out[0].items():
+        assert np.abs(a - out[1][k]).max() <= 2e-4 * max(1., np.abs(a).max()), k
+
+
+@pytest.mark.skipif(GPU != "cuda" or not torch.version.cuda, reason="só em placa NVIDIA")
+def test_desenho_rapido_liga_na_nvidia():
+    """Sem ele tudo funciona, só que muito mais devagar, e ninguém percebe."""
+    import areas_cuda
+    assert areas_cuda.ready()
 
 
 def test_media_7x7_e_gradiente():
-    x = torch.rand(1, 1, 40, 50, device="mps", requires_grad=True)
+    x = torch.rand(1, 1, 40, 50, device=GPU, requires_grad=True)
     y = L.box(x)
     y.square().sum().backward()
     c = x.detach().cpu().double().requires_grad_()
@@ -53,7 +59,7 @@ def test_vida_curta_anda_e_some():
     one = {k: v[:1] for k, v in cloud().items()}
     one["opacity"] = np.array([.9])
     b = dict(one, v=np.array([[.1, 0, 0]]), born=np.array([4.]), life=np.array([1.]), label=np.array([1]))
-    s = L.Scene(cloud(), b, "mps")
+    s = L.Scene(cloud(), b, GPU)
     at = lambda t: [x[300:301].detach().cpu().numpy() for x in s.at(t)]
     assert at(5)[0][0, 0] - at(4)[0][0, 0] == pytest.approx(.1, abs=1e-4)
     assert at(4)[4][0] > at(5)[4][0] > 0
@@ -178,16 +184,12 @@ def test_outline_between_two_frames_sits_in_the_middle():
 
 
 def test_hidden_gaussian_weighs_nothing_and_a_dark_one_still_counts():
-    import pytest
-    import torch
-    if not torch.backends.mps.is_available():
-        pytest.skip("sem Metal")
     import areas_raster as A
-    G = torch.tensor([[8., 8, .02, 0, .02, .999], [8, 8, .02, 0, .02, .9], [24, 8, .02, 0, .02, .9]], device="mps")
-    color = torch.tensor([[1., 1, 1], [.2, .9, .1], [0, 0, 0]], device="mps")
+    G = torch.tensor([[8., 8, .02, 0, .02, .999], [8, 8, .02, 0, .02, .9], [24, 8, .02, 0, .02, .9]], device=GPU)
+    color = torch.tensor([[1., 1, 1], [.2, .9, .1], [0, 0, 0]], device=GPU)
     cols, rows = -(-32 // A.TILE), -(-16 // A.TILE)
-    first = torch.arange(cols * rows + 1, dtype=torch.int32, device="mps") * 3
-    items = torch.tensor([0, 1, 2], dtype=torch.int32, device="mps").repeat(cols * rows)
+    first = torch.arange(cols * rows + 1, dtype=torch.int32, device=GPU) * 3
+    items = torch.tensor([0, 1, 2], dtype=torch.int32, device=GPU).repeat(cols * rows)
     score = A.weigh(G, color, (first, items, cols), 32, 16).cpu().numpy()
     # Mesma largura deixa o segundo visível nas bordas. Confira contra composição em CPU.
     y, x = np.mgrid[:16,:32]

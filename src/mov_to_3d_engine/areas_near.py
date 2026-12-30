@@ -5,7 +5,6 @@ que continua seguida, vira o centro de um recorte ampliado e parado no corpo. Al
 e seguida de novo, e só vale a que está presa a esta pessoa.
 """
 import json
-import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,7 +12,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import areas_host
 import areas_dense as D
+from areas_clip import seek
 
 SIDE = 576          # lado do recorte, em pixels
 HALF = 4.5          # meia largura do recorte, em cabeças
@@ -84,13 +85,13 @@ class Lens:
 def search(imgs, frames, log=print):
     """{quadro: [(mão, nota)]} das mãos ligadas à pessoa do centro da lupa."""
     from areas_sensor import MODELS
-    python = Path(os.environ.get("MOV_TO_3D_SAM31_PYTHON", Path(__file__).resolve().parents[2] / ".venv-sam31/bin/python"))
+    python = areas_host.vision_python()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         np.save(tmp / "k.npy", np.stack([imgs[f] for f in frames]))
         (tmp / "j.json").write_text(json.dumps(dict(frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"), names=["hand", "person"],
                                                     sam=str(MODELS / "sam31-mlx"), score=.3)))
-        r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None)
+        r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")], capture_output=True, text=True, timeout=None, env=areas_host.vision_env())
         if r.returncode:
             raise RuntimeError("Busca na lupa: " + r.stderr.strip()[-400:])
         with np.load(tmp / "o.npz") as z:
@@ -133,7 +134,7 @@ def far_hands(images, n, size, head, way, hands, near, cuts, cache_path, load, l
         return {}
     z = load_part(cache_path) if cache_path.is_file() else None
     if z is None:
-        wide = lens.has & (np.convolve(zone, np.ones(2 * OVER + 1), "same") > .5)
+        wide = lens.has & (np.convolve(zone, np.ones(2 * OVER + 1))[OVER:OVER + len(zone)] > .5)
         imgs, at = {}, np.flatnonzero(wide)
         for f, img in images(at[0], at[-1] + 1):
             if wide[f]:
@@ -236,6 +237,7 @@ def follow(imgs, first, lens, hands, zone, cuts, load, log, tick):
     before = [i for i in range(n) if edge(i) in (4, 12)]        # já seguidos: a busca diz onde a mão acaba e de que cor é
     found = search(imgs, sorted({int(f) for f in (*here[EVERY // 2::EVERY], *before)}), log)
     still = Still(n, np.asarray(cuts, int) - first)
+    boundaries = np.flatnonzero(np.diff(still.shot)) + 1
     unit = SIDE / (2 * HALF)
     face = np.array([SIDE / 2, SIDE / 2 - DOWN * unit])
     sizes = [m.sum() for v in found.values() for m, _ in v]
@@ -282,7 +284,7 @@ def follow(imgs, first, lens, hands, zone, cuts, load, log, tick):
         model.max_cond_frames_in_attn = D.RECALL
         masks = {}
         for _ in range(3):          # outra partida para cada aparição que a primeira não alcançou
-            more, _, _ = pursue(model, imgs, found, (i, seed), [*others, masks], still.shot.nonzero()[0][:1], tick, way=still, inside=inside)
+            more, _, _ = pursue(model, imgs, found, (i, seed), [*others, masks], boundaries, tick, way=still, inside=inside)
             masks = {**more, **masks}
             rest = [r for r in link if r[0] not in masks and inside(r[0], r[1])]
             if not rest:
@@ -291,8 +293,10 @@ def follow(imgs, first, lens, hands, zone, cuts, load, log, tick):
         if not linked:
             seen = np.array([r[0] for r in sure if r[0] in masks and D.iou(r[1], masks[r[0]]) > .3])
             masks = {f: m for f, m in masks.items() if len(seen) and np.abs(seen - f).min() <= ALONE}
-        fill(imgs, tidy(even(masks), n), inside)
-        got[lado] = masks
+        got[lado] = {}
+        for shot in {still.shot[f] for f in masks}:
+            part = {f: m for f, m in masks.items() if still.shot[f] == shot}
+            got[lado].update(fill(imgs, tidy(even(part), n), inside))
     return {lado: {first + i: m for i, m in v.items() if zone[first + i]} for lado, v in got.items()}
 
 
@@ -309,7 +313,7 @@ def extend(video, first, rows, guides, way, size, cuts, cache, log=print):
 
     def images(a, b):
         cap = cv2.VideoCapture(str(video))
-        cap.set(cv2.CAP_PROP_POS_FRAMES, first + a)
+        seek(cap, first + a, video)
         for f in range(a, b):
             ok, img = cap.read()
             if not ok:

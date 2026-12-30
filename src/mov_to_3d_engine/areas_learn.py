@@ -10,21 +10,11 @@ Quadros de conferência nunca entram na conta: são eles que medem a qualidade.
 
 import numpy as np
 
+import areas_host
+
 LAYERS = 40          # camadas por pixel que chegam a contar
 STEP = .06         # passo de aprendizado da posição, em pixels de trabalho: vale igual com lente aberta ou com zoom longo
 FAINT = .02          # abaixo disso o gaussian de vida curta não é desenhado
-
-
-def device():
-    import torch
-    return "mps" if torch.backends.mps.is_available() else "cpu"
-
-
-def tidy():
-    """O PyTorch guarda cada tamanho de bloco já usado; aqui os tamanhos mudam a cada volta."""
-    import torch
-    if torch.backends.mps.is_available():
-        torch.mps.empty_cache()
 
 
 def even(k, size=16384):
@@ -32,7 +22,7 @@ def even(k, size=16384):
 
     Devolve a lista e um peso, zero nas posições de enchimento."""
     import torch
-    n = max(1, -(-len(k) // size)) * size
+    n = max(1, -(-len(k) // size)) * size if k.device.type == "mps" else max(1, len(k))
     out = torch.zeros(n, dtype=torch.long, device=k.device)
     out[:len(k)] = k
     return out, (torch.arange(n, device=k.device) < len(k)).float()
@@ -63,8 +53,6 @@ class Views:
 def draw(view, t, xyz, M, scale, color, alpha, weight=False):
     """Imagem e cobertura diferenciáveis, com os mesmos cortes do visor do Studio."""
     import torch
-    if xyz.device.type != "mps":
-        return draw_slow(view, t, xyz, M, scale, color, alpha)
     from areas_raster import paint, tiles_of
     W, H = view.w, view.h
     R, C = view.pose(t)
@@ -91,60 +79,6 @@ def draw(view, t, xyz, M, scale, color, alpha, weight=False):
         return torch.zeros(len(xyz), device=xyz.device).index_add(0, k[:real], weigh(G, color, tiles, W, H)[:real])
     out = paint(G, color, tiles, W, H)
     return out[..., :3], out[..., 3]
-
-
-def draw_slow(view, t, xyz, M, scale, color, alpha):
-    """Imagem e cobertura diferenciáveis. Mesma conta de areas_gaussians.render."""
-    import torch
-    dev, W, H = xyz.device, view.w, view.h
-    R, C = view.pose(t)
-    q = (xyz - C) @ R
-    z = q[:, 2]
-    uv = q[:, :2] / z.clamp_min(1e-4)[:, None] * view.f[t] + view.c
-    with torch.no_grad():
-        k = torch.nonzero((z > 1e-3) & (uv > -8).all(1) & (uv[:, 0] < W + 8) & (uv[:, 1] < H + 8)).ravel()
-        k = k[torch.argsort(z[k])]          # da frente para o fundo
-    q, z, uv = q[k], z[k], uv[k]
-    g = view.f[t] / z
-    A = (R.T @ M[k]) * scale[k][:, None]
-    A = g[:, None, None] * (A[:, :2] - (q[:, :2] / z[:, None])[:, :, None] * A[:, 2:])
-    a, b, d = (A[:, 0]**2).sum(1) + .12, (A[:, 0]*A[:, 1]).sum(1), (A[:, 1]**2).sum(1) + .12
-    det = a*d - b*b
-    with torch.no_grad():
-        reach = torch.ceil(2.6 * torch.sqrt(torch.maximum(a, d))).clamp(1, 16)
-        who, px, py = [], [], []
-        base = torch.round(uv)
-        lo = 0
-        for r in (1, 2, 3, 4, 6, 9, 16):
-            g = torch.nonzero((reach > lo) & (reach <= r)).ravel()
-            lo = r
-            if not len(g):
-                continue
-            s = torch.arange(-r, r + 1, device=dev, dtype=torch.float32)
-            y, x = torch.meshgrid(s, s, indexing="ij")
-            X, Y = base[g, 0, None] + x.ravel(), base[g, 1, None] + y.ravel()
-            dx, dy = X - uv[g, 0, None], Y - uv[g, 1, None]
-            e = (d[g, None]*dx*dx - 2*b[g, None]*dx*dy + a[g, None]*dy*dy) / det[g, None]
-            keep = (alpha[k[g], None] * torch.exp(-.5*e) > .01) & (X >= 0) & (X < W) & (Y >= 0) & (Y < H)
-            i, j = torch.nonzero(keep, as_tuple=True)
-            who.append(g[i]); px.append(X[i, j]); py.append(Y[i, j])
-        who, px, py = torch.cat(who), torch.cat(px), torch.cat(py)
-        pix = (py*W + px).long()
-        o = torch.argsort(pix * len(k) + who)
-        who, px, py, pix = who[o], px[o], py[o], pix[o]
-        count = torch.bincount(pix, minlength=W*H)
-        rank = torch.arange(len(pix), device=dev) - (torch.cumsum(count, 0) - count)[pix]
-        keep = rank < LAYERS
-        who, px, py, pix, rank = who[keep], px[keep], py[keep], pix[keep], rank[keep]
-    dx, dy = px - uv[who, 0], py - uv[who, 1]
-    e = (d[who]*dx*dx - 2*b[who]*dx*dy + a[who]*dy*dy) / det[who]
-    o = (alpha[k][who] * torch.exp(-.5*e)).clamp_max(.995)
-    logs = torch.zeros(W*H*LAYERS, device=dev).index_put((pix*LAYERS + rank,), torch.log1p(-o)).reshape(-1, LAYERS)
-    before = torch.cumsum(logs, 1) - logs
-    weight = o * torch.exp(before.reshape(-1)[pix*LAYERS + rank])
-    image = torch.zeros(W*H, 3, device=dev).index_add(0, pix, weight[:, None] * color[k][who])
-    cover = torch.zeros(W*H, device=dev).index_add(0, pix, weight)
-    return image.reshape(H, W, 3), cover.reshape(H, W)
 
 
 def box(x):
@@ -245,7 +179,7 @@ class Scene:
 class Learner:
     def __init__(self, cam, frames, static, brief, hold=(), rounds=1500, seed=3, longest=12.):
         import torch
-        self.dev, self.cam, self.frames = device(), cam, frames
+        self.dev, self.cam, self.frames = areas_host.device(), cam, frames
         self.view, self.scene = Views(cam, self.dev), Scene(static, brief, self.dev)
         self.near = float(np.median(np.linalg.norm(static["xyz"][:, None][::50] - cam.C[None, ::25], axis=2)))
         r = self.near
@@ -313,7 +247,7 @@ class Learner:
                 p[k].clamp_(max=v)
         self.it += 1
         if self.it % 20 == 0:
-            tidy()
+            areas_host.tidy()
         return loss
 
     def steady(self, t):
@@ -353,7 +287,7 @@ class Learner:
             v.w_, v.u = keep
             with torch.no_grad():
                 v.w_[t], v.u[t] = w, u
-            tidy()          # a cada quadro: sem isto a conferência gastava mais memória que o treino
+            areas_host.tidy()          # a cada quadro: sem isto a conferência gastava mais memória que o treino
 
     def swap(self, change):
         """Troca as linhas dos parâmetros e do Adam: change(nome, tensor, é_parâmetro) -> tensor novo."""
@@ -371,8 +305,6 @@ class Learner:
     def spare(self, part):
         """Fica só com a parte dos gaussians que mais muda a imagem nos quadros de treino."""
         import torch
-        if self.dev != "mps":
-            return
         s, fixed = self.scene, len(self.scene.p["o"])
         total = torch.zeros(sum(self.count()), device=self.dev)
         with torch.no_grad():
@@ -385,7 +317,7 @@ class Learner:
         keep = torch.zeros(len(total), dtype=torch.bool, device=self.dev)
         keep[torch.argsort(total, descending=True)[:max(1, round(part * len(total)))]] = True
         self.prune(keep[:fixed], keep[fixed:])
-        tidy()
+        areas_host.tidy()
 
     def prune(self, *chosen):
         import torch
@@ -441,7 +373,7 @@ class Learner:
         import torch
         with torch.no_grad():
             image, cover = draw(self.view, t, *self.scene.at(t))
-        tidy()
+        areas_host.tidy()
         e = np.abs(image.clamp(0, 1).cpu().numpy() - self.frames[t] / 255.).mean(2)
         return cv2.blur(e.astype(np.float32), (5, 5)), cover.cpu().numpy()
 

@@ -47,6 +47,8 @@ def refine(out,lens,background):
         log.append([name,key,int(i+a.get("inicio",0))])
         a["estado"][i]="estimada"
     for name,a in out.items():
+        if a.get("forma_rigida") == "esfera":
+            continue  # a caixa de um arco ocluído não confirma o centro da esfera
         if "estado" not in a or len(a["estado"])<12:continue
         start=int(a.get("inicio",0));n=len(a["estado"])
         shots=np.searchsorted(lens.cuts,start+np.arange(n),side="right")
@@ -97,11 +99,22 @@ def refine(out,lens,background):
                             y[i,j]=points[best];mark(name,str(j),i,a)
             a["pontos3d"]=y
         if "R" not in a or "t" not in a:continue
-        boxes={int(row[0]):np.asarray(row[1:5]).reshape(2,2).mean(0) for row in a.get("caixas",[])}
+        boxes={int(row[0])-start:np.asarray(row[1:5]).reshape(2,2).mean(0) for row in a.get("caixas",[])}
+        # The midpoint of a clipped phone's box is no longer its center.
+        partial = {frame - start for frame, _ in a.get("_bordas_geometria", ())}
+        use = valid & ~np.isin(np.arange(n), list(partial))
         for key in ("t","R"):
             x=np.array(a[key],float)
             if len(x)!=n:continue
-            for l,r,p,score in spikes(x,valid,shots,key=="R"):
+            physical = x.copy()
+            factor = zoom[start:start+n]
+            contracted = (key == "R" and a.get("tipo") == "objeto" and len(factor) == n
+                          and np.isfinite(factor).all() and (factor > 0).all() and np.ptp(np.log(factor)) > .02)
+            if contracted:
+                physical[:, 2] *= factor[:, None]
+            for l,r,p,score in spikes(physical,use,shots,key=="R"):
+                if contracted:
+                    p[:, 2] /= factor[l:r, None]
                 for i,new in enumerate(p,l):
                     if name=="Camera":
                         if "X" not in a or background is None:continue
@@ -128,7 +141,8 @@ def refine(out,lens,background):
                         if score<9 or a["estado"][i]!="estimada":continue
                         if "centro" in a:
                             offset=np.asarray(a["centro"][i])-a["t"][i]
-                            a["centro"][i]=new+offset if key=="t" else a["t"][i]+new@x[i].T@offset
+                            old_inverse = np.linalg.inv(x[i]) if contracted and key == "R" else x[i].T
+                            a["centro"][i]=new+offset if key=="t" else a["t"][i]+new@old_inverse@offset
                     x[i]=new;mark(name,key,i,a)
             a[key]=x
     return log
@@ -158,6 +172,9 @@ def audit(d,b,lo,hi):
     """Distância de alvos ao suporte móvel. Não usa superfícies inventadas."""
     cloud=b.get("brief")
     if not cloud or "label" not in cloud:return {"quadros":0}
+    from areas_quality import classes
+    allowed = [(area, tuple(classes(area))) for area in d["areas"].values()
+               if "centro" in area or area.get("tipo")=="corpo"]
     m=d["mundo"];samples=[]
     born = np.asarray(cloud["born"])
     if not len(born):
@@ -174,9 +191,9 @@ def audit(d,b,lo,hi):
         good=(cloud["label"][span]>0)&(cloud["opacity"][span]*np.exp(-.5*(dt/life[span])**2)>.05)
         if not good.any():continue
         targets=[]
-        for a in d["areas"].values():
-            j=i-int(a.get("inicio",0))
-            if not 0<=j<len(a.get("estado",[])) or a["estado"][j]=="ausente":continue
+        for a, groups in allowed:
+            j=i-int(a.get("inicio") or 0)
+            if not 0<=j<len(groups) or groups[j]!="medidos":continue
             k=np.asarray(a.get("fator_apoio",[]))      # mesma posição que o app desenha
             k=(k[j] if len(k)>j else 1)*next((r["fator"] for r in a.get("ajuste_cenario") or [] if r["aplicado"] and r["tomada"]==m["tomada"][i]),1)
             if "centro" in a:targets.append(np.array(a["centro"][j],float)*k)
