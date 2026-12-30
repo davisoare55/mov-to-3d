@@ -1,10 +1,23 @@
-MOV.3D | Prévia 0.2.1 · Build 5 | Windows 11 x64 com .NET Framework 4.8 ou superior (componente do sistema)
-O instalador abre o aplicativo e cria MOV.3D Build 5 no menu Iniciar. Instalação por usuário em %LOCALAPPDATA%\MOV3D. Não exige download. A reinstalação verifica arquivos e mantém a prévia anterior separada. Remoção manual da pasta desta versão e do atalho.
-Escolha um vídeo local confiável, em qualquer formato (horizontal, vertical ou quadrado). O destino sugerido fica junto ao vídeo. Salvar como permite trocar o caminho. Analisar cria um JSON novo sem sobrescrever. Se interrompido, reabra e reinicie a análise do começo. Os caminhos da última tentativa ficam localmente em pending5.txt até o sucesso.
-Vídeo inteiro, lado maior reduzido a 480 (16:9 vira 480×270), focal presumida, escala relativa, sem tempos originais. Estimativas podem falhar. Null indica ausência. Câmera exige paralaxe e textura estática. Em planos longos, o app busca pontos novos conforme a câmera anda. Se houver corte ou perda, fica só o trecho contínuo mais longo, e o resto vira null. O cilindro só é medido quando há pontos visíveis no vídeo inteiro. Cilindro vermelho vertical opcional. A placa usa quatro marcadores (plate.js), e o plano 2D exige retângulo numérico. Sem editor ou exportação Blender.
-Exportar para After cria um script .jsx a partir do vídeo e do JSON do modo câmera, sem sobrescrever. No After Effects, use Arquivo > Scripts > Executar arquivo de script. A composição traz o vídeo, a câmera animada e nulls 3D da nuvem (até 30, ou mais em planos longos). A cena é normalizada: o meio dela fica no centro da composição, onde o After cria as camadas novas. Nos trechos sem medida, a câmera fica parada e recebe um marcador.
-MOV.3D GPL-3.0-or-later. Fontes do aplicativo e build.cmd incluídos. Node.js 22.22.0 x64 e OpenCV.js @techstark/opencv-js 5.0.0-release.1 com licenças locais.
-Usa FFmpeg 8.1.4 sem alterações, executável separado LGPL 2.1 ou posterior. https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
-Código-fonte, assinatura, licença e build-ffmpeg.sh incluídos. Compilação com LLVM-MinGW 20261215 UCRT. Sem rede, codecs limitados. Em pasta limpa, copie as fontes e dependências incluídas e execute build.cmd no Windows para recriar o instalador.
+MOV.3D 0.5.0 · Build 6 | Windows 11 x64 com .NET Framework 4.8 ou superior (componente do sistema)
 
-Apoiar é opcional. Apoiar MOV.3D e LETR Pro abrem no navegador. O processamento não exige apoio.
+O que é: descobre como a câmera se moveu num vídeo deste computador e leva a câmera 3D, os pontos, os objetos e as pessoas para o After Effects, o Blender ou o Fusion. Tudo é processado aqui; nenhum vídeo é enviado.
+
+Instalação: abra MOV3D-Setup.exe. Uma janela pequena mostra o andamento. Ele instala só para o seu usuário em %LOCALAPPDATA%\MOV3D\Build6, cria o atalho MOV.3D no menu Iniciar (tirando o de versões anteriores) e abre o aplicativo, sem baixar nada. As pastas de versões anteriores ficam onde estão.
+
+Reinstalar: abra o instalador de novo. Se os arquivos estão certos, ele só abre o app; se algum falta ou foi alterado, ele troca a pasta Build6 por uma nova. Para isso o MOV.3D precisa estar fechado.
+
+Para remover: apague a pasta %LOCALAPPDATA%\MOV3D\Build6 e o atalho MOV.3D do menu Iniciar. A IA de profundidade baixada, as preferências e os vídeos recentes ficam em %LOCALAPPDATA%\MOV3D; apague essa pasta inteira para tirar tudo.
+
+Como abrir: menu Iniciar > MOV.3D, ou "Abrir com" num vídeo. Abra somente vídeos de origem confiável.
+
+O manual está no app: aperte F1 ou clique em Ajuda > Como usar.
+
+A única coisa que se baixa, e só se você pedir, é a IA de profundidade (117 MB, do Hugging Face; modelo Video Depth Anything Small, Apache 2.0).
+
+Licenças
+MOV.3D GPL-3.0-or-later. Fontes do aplicativo e build.cmd incluídos. Node.js 22.22.0 x64 e OpenCV.js @techstark/opencv-js 5.0.0-release.1 com licenças locais.
+IA local: D-FINE M e SAM 2.1 Tiny, na versão de vídeo com memória (Apache 2.0), modelos do MediaPipe (Apache 2.0) e ONNX Runtime 1.31.1 (MIT).
+Usa o FFmpeg 8.1.4, sem alterações, como programa separado sob LGPL 2.1 ou posterior. https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+Código-fonte, assinatura, licença e build-ffmpeg.sh incluídos. Compilação com LLVM-MinGW 20261215 UCRT. O FFmpeg foi compilado sem rede e com poucos codecs. Em uma pasta vazia, copie as fontes e dependências incluídas e execute build.cmd no Windows para recriar o instalador.
+
+Apoiar é opcional. No botão de ajuda ficam Licenças, Apoiar MOV.3D e LETR Pro (os dois últimos abrem no navegador). O processamento não exige apoio.
