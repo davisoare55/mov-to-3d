@@ -2,11 +2,11 @@ MOV.3D 0.5.0 · Build 6 | Windows 11 x64 com .NET Framework 4.8 ou superior (com
 
 O que é: descobre como a câmera se moveu num vídeo deste computador e leva a câmera 3D, os pontos, os objetos e as pessoas para o After Effects, o Blender ou o Fusion. Tudo é processado aqui; nenhum vídeo é enviado.
 
-Instalação: abra MOV3D-Setup.exe. Uma janela pequena mostra o andamento. Ele instala só para o seu usuário em %LOCALAPPDATA%\MOV3D\Build6, cria o atalho MOV.3D no menu Iniciar (tirando o de versões anteriores) e abre o aplicativo, sem baixar nada. As pastas de versões anteriores ficam onde estão.
+Instalação: abra MOV3D-Setup.exe. Escolha a pasta de instalação; o padrão é C:\Program Files\MOV3D, e os arquivos ficam na subpasta Build6. Para a pasta padrão, o Windows pede permissão de administrador; numa pasta do seu próprio usuário, não pede. Depois escolha se quer atalho no menu Iniciar e na Área de Trabalho. Uma janela mostra o andamento e, no fim, uma tela de conclusão com os botões "Abrir o MOV.3D" ou "Fechar". O app não abre sozinho e nada é baixado. Uma instalação antiga em %LOCALAPPDATA%\MOV3D\Build6 é retirada quando a nova termina em outra pasta; as preferências e a IA de profundidade ficam.
 
-Reinstalar: abra o instalador de novo. Se os arquivos estão certos, ele só abre o app; se algum falta ou foi alterado, ele troca a pasta Build6 por uma nova. Para isso o MOV.3D precisa estar fechado.
+Reinstalar: abra o instalador de novo. Se os arquivos estão certos, ele só confere; se algum falta ou foi alterado, ele troca a pasta Build6 por uma nova. Para isso o MOV.3D precisa estar fechado.
 
-Para remover: apague a pasta %LOCALAPPDATA%\MOV3D\Build6 e o atalho MOV.3D do menu Iniciar. A IA de profundidade baixada, as preferências e os vídeos recentes ficam em %LOCALAPPDATA%\MOV3D; apague essa pasta inteira para tirar tudo.
+Para remover: abra Configurações > Aplicativos > Aplicativos instalados, ache o MOV.3D e escolha Desinstalar. A IA de profundidade baixada, as preferências e os vídeos recentes ficam em %LOCALAPPDATA%\MOV3D; apague essa pasta inteira para tirar tudo.
 
 Como abrir: menu Iniciar > MOV.3D, ou "Abrir com" num vídeo. Abra somente vídeos de origem confiável.
 

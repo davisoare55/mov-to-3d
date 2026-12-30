@@ -11,7 +11,7 @@ Windows:
 - Camera tracking ignores people and handles repeated frames.
 - Exports to After Effects (with optional wireframes), Blender and, as an experiment, Fusion.
 - New interface in Portuguese and English, with a manual inside the app.
-- The installer shows its progress and can be run again to repair or update the app.
+- The installer lets you choose the folder and the shortcuts, shows its progress, and appears in Installed apps with an uninstaller. It can be run again to repair or update the app.
 
 ## 0.5.0 Build 5
 

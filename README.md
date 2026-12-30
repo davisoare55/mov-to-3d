@@ -36,7 +36,7 @@ Creates a composition with the video, animated camera and zoom, and 3D nulls for
 
 ## Windows
 
-Download **MOV3D-Setup.exe** (about 450 MB) and open it. It needs 64-bit Windows 11, installs for your user only and downloads nothing. The app is not signed, so SmartScreen may warn you. Choose **More info → Run anyway** only if the file came from the releases page of this project.
+Download **MOV3D-Setup.exe** (about 450 MB) and open it. It needs 64-bit Windows 11, lets you choose the install folder (Program Files is the default) and downloads nothing. To remove it, use Settings > Apps > Installed apps. The app is not signed, so SmartScreen may warn you. Choose **More info → Run anyway** only if the file came from the releases page of this project.
 
 - **Tracks** the camera over the full video or a range, objects (bottles, cans, balls and boxes), faces, hands and bodies.
 - **Depth maps** use an optional model, downloaded from inside the app.
