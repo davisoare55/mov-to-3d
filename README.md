@@ -1,6 +1,6 @@
 # MOV.3D
 
-**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-6/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-7/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
 Local camera, body and object tracking from a single video. Mac and Windows export to Blender, After Effects and Fusion. The Windows app is not digitally signed yet.
 
@@ -38,10 +38,11 @@ Creates a composition with the video, animated camera and zoom, and 3D nulls for
 
 Download **MOV3D-Setup.exe** (about 450 MB) and open it. It needs 64-bit Windows 11, lets you choose the install folder (Program Files is the default) and downloads nothing. To remove it, use Settings > Apps > Installed apps. The app is not signed, so SmartScreen may warn you. Choose **More info → Run anyway** only if the file came from the releases page of this project.
 
-- **Tracks** the camera over the full video or a range, objects (bottles, cans, balls and boxes), faces, hands and bodies.
-- **Depth maps** use an optional model, downloaded from inside the app.
+- **Tracks** the camera over the full video or a range, objects (bottles, cans, balls and boxes), flat surfaces such as screens and signs, faces, hands and bodies.
+- **Depth maps and normal maps** use optional models, downloaded from inside the app. Normal maps, for relighting, can still flicker.
+- **Projects** keep each shot in one `.mov3d` file, with undo and redo.
 - **Each tool works by itself.** You do not need to track the camera first.
-- **Exports** to After Effects (with optional wireframes), Blender and Fusion. The Fusion export is experimental and has not been tested inside Fusion or Resolve yet.
+- **Exports** to After Effects (with optional wireframes), Blender and Fusion. Surfaces, depth and normal maps go to After Effects only. The Fusion export is experimental and has not been tested inside Fusion or Resolve yet.
 - **In English and Portuguese**, with a manual inside the app.
 
 It uses its own tracker. Finding objects by name, the full body mesh and gaussians are not available on Windows. Unmeasured frames stay empty, estimated positions are marked and scale is estimated.

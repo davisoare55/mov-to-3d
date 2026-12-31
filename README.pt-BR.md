@@ -1,6 +1,6 @@
 # MOV.3D
 
-**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-6/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-7/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
 
 Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Mac e Windows exportam para Blender, After Effects e Fusion. O app de Windows ainda não tem assinatura digital.
 
@@ -38,10 +38,11 @@ A composição inclui vídeo, câmera e zoom animados, além de nulos 3D para po
 
 Baixe o **MOV3D-Setup.exe** (cerca de 450 MB) e abra. Ele precisa do Windows 11 de 64 bits, deixa você escolher a pasta de instalação (o padrão é Arquivos de Programas) e não baixa nada. Para remover, use Configurações > Aplicativos > Aplicativos instalados. Como o app não tem assinatura, o SmartScreen pode avisar. Escolha **Mais informações → Executar assim mesmo** somente se o arquivo veio da página de versões deste projeto.
 
-- **Rastreia** a câmera no vídeo inteiro ou num trecho, objetos (garrafas, latas, bolas e caixas), rosto, mãos e corpo.
-- **Mapas de profundidade** usam um modelo opcional, baixado dentro do app.
+- **Rastreia** a câmera no vídeo inteiro ou num trecho, objetos (garrafas, latas, bolas e caixas), superfícies planas como telas e placas, rosto, mãos e corpo.
+- **Mapas de profundidade e de normais** usam modelos opcionais, baixados dentro do app. Os de normais, para reiluminar, ainda podem tremer.
+- **Projetos** guardam cada plano em um arquivo `.mov3d`, com desfazer e refazer.
 - **Cada ferramenta funciona sozinha.** Não é preciso rastrear a câmera antes.
-- **Exporta** para After Effects (com wireframe opcional), Blender e Fusion. A exportação para o Fusion é experimental e ainda não foi testada dentro do Fusion ou do Resolve.
+- **Exporta** para After Effects (com wireframe opcional), Blender e Fusion. Superfícies, profundidade e normais vão só para o After Effects. A exportação para o Fusion é experimental e ainda não foi testada dentro do Fusion ou do Resolve.
 - **Em português e inglês**, com manual dentro do app.
 
 Ele usa um rastreador próprio. Busca de objetos pelo nome, malha completa do corpo e gaussians não estão disponíveis no Windows. Quadros sem medida ficam vazios, posições estimadas são marcadas e a escala é estimada.
