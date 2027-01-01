@@ -246,9 +246,20 @@ def montar(path, video=None, scene=None):
         kind = a["tipo"]
         title = label.replace("_", " ")
         if kind == "rosto" or kind == "superficie":
-            o = shape(title, a["vertices"], faces=a["faces"], parent=space)
-            pose(o, a)
+            panel = a.get("planar") if kind == "superficie" else None
+            if panel and rigid_space is None:
+                rigid_space = add(f"Espaço rígido | {name}", parent=cam, size=.02)
+                rigid_space.rotation_euler.x = math.pi
+            o = shape(title, a["vertices"], faces=a["faces"], parent=rigid_space if panel else space)
+            pose(o, a, physical=bool(panel))
             o["ta_area"] = 1
+            if panel:
+                # The camera-space transform already includes the parent's motion.
+                # Preserve the link as metadata to avoid applying it twice.
+                o["plano_escala"] = panel.get("escala", "relativa")
+                if panel.get("pai"):
+                    o["plano_pai"] = panel["pai"]
+                    o["plano_vinculo"] = panel.get("relacao", "visual")
         elif kind == "mao":
             skeleton(title, a, HAND, TIPS)
         elif kind == "corpo":

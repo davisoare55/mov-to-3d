@@ -46,3 +46,14 @@ def test_a_good_free_frame_is_kept(monkeypatch):
 def test_a_part_nobody_recognises_stays_refused(monkeypatch):
     best, _ = start(monkeypatch, lambda f: 5.)
     assert best[0] < rounds.ENOUGH
+
+
+def test_one_wrong_distance_does_not_change_the_size_of_the_part():
+    units = np.linspace(2, 5, 60)
+    z = .12 * units
+    z[20] *= 1.9                                  # o quadro inicial leu quase o dobro
+    z[30] = np.nan
+    ok = np.ones(60, bool)
+    ok[40:] = False
+    assert np.isclose(rounds.height(z, units, ok, z[20] / units[20]), .12)
+    assert rounds.height(z, units, np.zeros(60, bool), .3) == .3

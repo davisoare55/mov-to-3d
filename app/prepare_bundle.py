@@ -19,7 +19,7 @@ PREFIX = "mov-to-3d/"
 DIRECTORIES = ("src", "scripts", "envs", "examples", "app")
 PUBLIC_FILES = ("LICENSE", "THIRD_PARTY.md", "README.md", "pyproject.toml", "uv.lock")
 REQUIRED = {
-    *PUBLIC_FILES, "app/AppIcon.icns", "app/Studio.swift", "src/mov_to_3d/__init__.py",
+    *PUBLIC_FILES, "app/mac_project.py", "app/mac_corners.py", "app/mac_normals.py", "app/AppIcon.icns", "app/Brand.png", "app/ProjectIcon.icns", "app/Studio.swift", "src/mov_to_3d/__init__.py",
     "src/mov_to_3d_engine/__init__.py", "src/mov_to_3d_engine/areas.py", "src/mov_to_3d_engine/areas_place.py",
     "src/mov_to_3d_engine/areas_ui.py", "scripts/setup.sh", "scripts/export_after.py", "scripts/export_studio.py", "scripts/export_fusion.py",
     "src/mov_to_3d/studio.py", "src/mov_to_3d/studio.html", "src/mov_to_3d/scene_view.py", "src/mov_to_3d/jobs.py",
@@ -156,7 +156,7 @@ def verify_bundle(bundle):
                 raise ValueError(f"Source member digest mismatch: {name}")
         if not REQUIRED.issubset(expected["files"]) or source_version(zipped.read(PREFIX + "pyproject.toml")) != expected["version"]:
             raise ValueError("The archive lacks required files or declares a different version")
-        for name in ("app/AppIcon.icns", "LICENSE", "THIRD_PARTY.md"):
+        for name in ("app/AppIcon.icns", "app/Brand.png", "app/ProjectIcon.icns", "LICENSE", "THIRD_PARTY.md"):
             if (res / Path(name).name).read_bytes() != zipped.read(PREFIX + name):
                 raise ValueError(f"Stale bundle resource: {name}")
     return expected
@@ -215,7 +215,7 @@ def build_bundle(root, destination, *, build, version, uv=None, uv_sha256=None, 
         res, binaries = bundle / "Contents/Resources", bundle / "Contents/MacOS"
         res.mkdir(parents=True)
         binaries.mkdir()
-        for name in ("app/AppIcon.icns", "LICENSE", "THIRD_PARTY.md"):
+        for name in ("app/AppIcon.icns", "app/Brand.png", "app/ProjectIcon.icns", "LICENSE", "THIRD_PARTY.md"):
             (res / Path(name).name).write_bytes(files[name][0])
         (res / "source.zip").write_bytes(archive)
         (res / "source-manifest.json").write_bytes(manifest)
@@ -233,6 +233,7 @@ def build_bundle(root, destination, *, build, version, uv=None, uv_sha256=None, 
             "LSMinimumSystemVersion": MINIMUM_MACOS,
             "MOV3DEngineManifestSHA256": digest(manifest), "MOV3DEngineSHA256": expected["archive_sha256"],
         }
+        plist.update({'CFBundleDocumentTypes': [{'CFBundleTypeName': 'MOV.3D Project', 'CFBundleTypeRole': 'Editor', 'LSHandlerRank': 'Owner', 'LSItemContentTypes': ['io.github.davisoare55.mov-to-3d.project'], 'CFBundleTypeIconFile': 'ProjectIcon.icns', 'CFBundleTypeExtensions': ['mov3d']}], 'UTExportedTypeDeclarations': [{'UTTypeIdentifier': 'io.github.davisoare55.mov-to-3d.project', 'UTTypeDescription': 'MOV.3D Project', 'UTTypeConformsTo': ['public.zip-archive'], 'UTTypeIconFile': 'ProjectIcon.icns', 'UTTypeTagSpecification': {'public.filename-extension': ['mov3d']}}]})
         (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(plist))
         (stage / "Studio.swift").write_bytes(studio)
         (stage / "BundleBootstrap.swift").write_bytes(bootstrap)

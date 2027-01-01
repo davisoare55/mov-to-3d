@@ -113,6 +113,13 @@ def reference(path):
         raise ValueError("Selecione um resultado MOV.3D com mapa de câmera disponível")
     try:
         result = json.loads(path.read_bytes())
+        return unpack_reference(result)
+    except (ValueError, RecursionError, OSError) as exc:
+        raise ValueError("Referência sem duas vistas válidas. Refaça o tracking com mapas ativados.") from exc
+
+
+def unpack_reference(result):
+    try:
         world = result["mundo"]
         bank, shots = world["referencias_3d"], world["tomada"]
         frames = result.get("quadros", len(shots) if isinstance(shots, list) else 0)

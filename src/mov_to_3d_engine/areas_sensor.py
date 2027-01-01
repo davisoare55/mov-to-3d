@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 import areas_host
+from areas_blocks import append_frame, map_frames
 from areas_clip import seek
 
 FORMAT = 4
@@ -75,26 +76,28 @@ def load_frames(video, first, count, side, *, timing=False):
         count = max(0, total - first)
     seek(cap, first, video)
     frames, size, scale = [], None, 1.
-    while full or len(frames) < count:
-        ok, img = cap.read()
-        if not ok:
-            break
-        if timing:
-            raw.append(cap.get(cv2.CAP_PROP_POS_MSEC) * .001)
-        if size is None:
-            h, w = img.shape[:2]
-            size = (w, h)
-            scale = min(1., side / max(w, h))
-            # Teto de memória: reduz a imagem em trechos longos, sem falhar.
-            while count * w * h * scale**2 * 3 > 2.5e9 and scale * max(w, h) > 480:
-                scale *= .85
-        if scale < 1:
-            img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        frames.append(img)
-        if len(frames)%8==0 and len(frames)<=count:
-            report("Leitura · quadros|Reading · frames",len(frames),count)
-    report("Leitura · quadros|Reading · frames",len(frames),len(frames))
-    cap.release()
+    try:
+        while full or len(frames) < count:
+            ok, img = cap.read()
+            if not ok:
+                break
+            if timing:
+                raw.append(cap.get(cv2.CAP_PROP_POS_MSEC) * .001)
+            if size is None:
+                h, w = img.shape[:2]
+                size = (w, h)
+                scale = min(1., side / max(w, h))
+                # Teto de memória: reduz a imagem em trechos longos, sem falhar.
+                while count * w * h * scale**2 * 3 > 2.5e9 and scale * max(w, h) > 480:
+                    scale *= .85
+            if scale < 1:
+                img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            frames = append_frame(frames, img, count)
+            if len(frames)%8==0 and len(frames)<=count:
+                report("Leitura · quadros|Reading · frames",len(frames),count)
+        report("Leitura · quadros|Reading · frames",len(frames),len(frames))
+    finally:
+        cap.release()
     if len(frames) < 3:
         raise ValueError("O trecho precisa ter ao menos 3 quadros")
     if timing:
@@ -243,12 +246,21 @@ def hand_lens(frames, masks):
                     if not any(np.linalg.norm(a["p"].mean(0) - b["p"].mean(0)) < .6 * a["size"]
                                for b in found[i]):
                         run(i, _grow(a["p"], 1.7))
-    # Identidade por proximidade, com tolerância a buracos.
-    tracks = []
+    return _hand_tracks(found)
+
+
+def _hand_tracks(found):
+    """Só mãos vistas nos últimos 12 quadros concorrem, mantendo a ordem original."""
+    n = len(found)
+    tracks, active = [], []
     for i, rows in enumerate(found):
-        pairs = sorted((np.linalg.norm(t["p"][-1].mean(0) - r["p"].mean(0)) / r["size"], a, b)
-                       for a, t in enumerate(tracks) for b, r in enumerate(rows)
-                       if i - t["f"][-1] <= 12)
+        if not rows:
+            continue
+        active = [a for a in active if i - tracks[a]["f"][-1] <= 12]
+        centers = [r["p"].mean(0) for r in rows] if active else []
+        pairs = sorted((np.linalg.norm(center - centers[b]) / r["size"], a, b)
+                       for a in active for center in (tracks[a]["p"][-1].mean(0),)
+                       for b, r in enumerate(rows))
         ua, ub = set(), set()
         for d, a, b in pairs:
             if d < .9 and a not in ua and b not in ub:
@@ -258,6 +270,7 @@ def hand_lens(frames, masks):
                     tracks[a][key].append(val)
         for b, r in enumerate(rows):
             if b not in ub:
+                active.append(len(tracks))
                 tracks.append(dict(f=[i], p=[r["p"]], world=[r["world"]], score=[r["score"]]))
     tracks = sorted((t for t in tracks if len(t["f"]) >= max(3, .05 * n)), key=lambda t: -len(t["f"]))[:6]
     P = np.full((len(tracks), n, 21, 2), np.nan, np.float32)
@@ -309,7 +322,7 @@ def body_mac(frames):
         if not second.there(second.BODY):
             return None
         with ThreadPoolExecutor(2) as pool:     # a rede já usa vários núcleos
-            return list(pool.map(second.body, frames))
+            return map_frames(pool, second.body, frames)
 
     def one(im):
         h, w = im.shape[:2]
@@ -326,7 +339,7 @@ def body_mac(frames):
                     out.append(q)
         return np.array(out).reshape(-1, 8, 3)
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        return list(pool.map(one, frames))
+        return map_frames(pool, one, frames)
 
 
 def body_main(seen, P):
@@ -461,7 +474,9 @@ def _thumb(img, side):
 def _inspect(gray):
     """Alertas relativos ao entorno. Borrão não identifica a causa (foco ou movimento)."""
     n = len(gray)
-    small = [_thumb(g, 240) for g in gray]
+    small = []
+    for g in gray:
+        small = append_frame(small, _thumb(g, 240), n)
     light = np.array([cv2.mean(f)[0] for f in small], np.float32)
     sharp = np.array([cv2.meanStdDev(cv2.Laplacian(f, cv2.CV_32F))[1].item()**2
                       for f in small], np.float32)
@@ -498,7 +513,9 @@ def point_lens(frames, seg, every, per_class=(260, 420, 260, 160), *, diagnostic
     por isso um dedo na frente do rosto não arrasta a malha.
     """
     n, (h, w) = len(frames), frames[0].shape[:2]
-    gray = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames]
+    gray = []
+    for f in frames:
+        gray = append_frame(gray, cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), n)
     qa = _inspect(gray)
     if diagnostics is not None:
         diagnostics.update(qa)
@@ -647,6 +664,10 @@ def save_part(path, data, fast=False):
 
 
 def digest(*items):
+    return digest_stream(items)
+
+
+def digest_stream(items):
     h = hashlib.sha256()
     for v in items:
         if isinstance(v, np.ndarray):
@@ -657,7 +678,7 @@ def digest(*items):
     return h.hexdigest()[:16]
 
 
-def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, every=12, log=print, people=1, retain_keys=False, body=True, defer_keys=False):
+def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, every=12, log=print, people=1, retain_keys=False, body=True, defer_keys=False, ahead=None):
     """Executa só as lentes que faltam. Cada parte tem o próprio arquivo e a própria dependência.
 
     rosto e corpo: vídeo e número de pessoas. mãos: vídeo e máscaras.
@@ -742,6 +763,8 @@ def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, e
     if any(not (cache / f"{name}.npz").is_file() for name in jobs):
         frames()
         mask()
+        if ahead is not None:       # a identificação não depende das lentes: começa já
+            ahead(base, first, frames())
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(3) as pool:   # lentes independentes, ao mesmo tempo
         # O corpo entra primeiro na fila: a leitura do rosto espera por ele.
@@ -795,11 +818,7 @@ def read_once(video, first=0, count=0, quality="leve", masks=None, cache=None, e
                    place_mask=np.stack([cv2.resize(np.uint8(seg[i] == FUNDO)*255, gray.shape[:0:-1],
                                                    interpolation=cv2.INTER_NEAREST) for i in ids]))
         if retain_keys:
-            from areas_target import look_at
-            ids = sorted(set(depth_frames(n, cuts) + key_frames(n, cuts, 3)))
-            all_keys = sorted(set(ids + look_at(n, cuts)))
-            if len(all_keys) <= 24:
-                ids = all_keys
+            ids = wanted(n, cuts)
             if len(ids) <= 24:
                 out["frames_idx"] = np.array(ids)
                 out["frames_bgr"] = np.stack([_thumb(images[i], 1008) for i in ids])
@@ -883,7 +902,15 @@ def depth_frames(n, cuts, samples=8):
     return sorted(frames)
 
 
-def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print, looks=3, depth_samples=8, look_frames=None, map_views=True):
+def wanted(n, cuts):
+    """Quadros que a profundidade e a identificação vão pedir, dentro do limite do que se guarda."""
+    from areas_target import look_at
+    ids = sorted(set(depth_frames(n, cuts) + key_frames(n, cuts, 3)))
+    every = sorted(set(ids + look_at(n, cuts)))
+    return every if len(every) <= 24 else ids
+
+
+def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print, looks=3, depth_samples=8, look_frames=None, map_views=True, children=None):
     """Profundidade e nomes. Cada parte é guardada: pedir um nome novo não refaz os antigos."""
     import subprocess
     import tempfile
@@ -943,10 +970,17 @@ def world_once(data, video, cuts=(), names=(), depth=True, cache=None, log=print
                     imgs.append(image)
                 np.save(tmp / "k.npy", np.stack(imgs))
                 (tmp / "j.json").write_text(json.dumps(dict(job, frames=str(tmp / "k.npy"), out=str(tmp / "o.npz"))))
-                r = subprocess.run([str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")],
-                                   stdout=None if os.getenv("TRACK_STUDIO_PROGRESS")=="1" else subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=None, env=areas_host.vision_env())
-                if r.returncode:
-                    raise RuntimeError(f"{label}: " + r.stderr.strip()[-400:])
+                command = [str(python), str(Path(__file__).with_name("areas_world.py")), str(tmp / "j.json")]
+                if children is None:
+                    r = subprocess.run(command, stdout=None if os.getenv("TRACK_STUDIO_PROGRESS")=="1" else subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=None, env=areas_host.vision_env())
+                    code, said = r.returncode, r.stderr if r.returncode else ""
+                else:                   # adiantado: calado, para não misturar o andamento, e ao alcance de quem cancela
+                    child = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=areas_host.vision_env())
+                    children.append(child)
+                    said = child.communicate()[1]
+                    code = child.returncode
+                if code:
+                    raise RuntimeError(f"{label}: " + said.strip()[-400:])
                 with np.load(tmp / "o.npz") as z:
                     out = {k: z[k] for k in z.files}
                 log(f"{label}: {out.pop('times')}")

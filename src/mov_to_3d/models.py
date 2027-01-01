@@ -3,11 +3,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import urllib.request
 
-from .engine import models_dir
+from .engine import ROOT, engine_python, environment, models_dir, python_in
 
 CHUNK = 1 << 20
 
@@ -26,12 +27,28 @@ def digest(path):
     return h.hexdigest()
 
 
-def status(deep=False):
+def forms(m):
+    """(size, SHA-256) accepted on disk: the published file and, on macOS, its compact copy."""
+    return [(x["size"], x["sha256"]) for x in (m, m.get("compact") if sys.platform == "darwin" else None) if x]
+
+
+def selected(groups=None):
+    rows = catalog()
+    if groups is None:
+        return rows
+    wanted = set(groups)
+    if not wanted or wanted - {m["path"].split("/")[0] for m in rows}:
+        raise ValueError("Unknown or empty model selection")
+    return [m for m in rows if m["path"].split("/")[0] in wanted]
+
+
+def status(deep=False, groups=None):
     """Missing or wrong files. deep also recomputes every hash."""
     bad = []
-    for m in catalog():
+    for m in selected(groups):
         path = models_dir() / m["path"]
-        if not path.is_file() or path.stat().st_size != m["size"] or (deep and digest(path) != m["sha256"]):
+        size = path.stat().st_size if path.is_file() else -1
+        if size not in [s for s, _ in forms(m)] or (deep and (size, digest(path)) not in forms(m)):
             bad.append(m["path"])
     return bad
 
@@ -60,10 +77,38 @@ def fetch(m, folder, opener=urllib.request.urlopen):
         Path(tmp).unlink(missing_ok=True)
 
 
-def install(log=print):
-    folder, missing = models_dir(), set(status(deep=True))
-    for m in catalog():
+def shrink(m, folder, log=print, run=subprocess.run):
+    """Swap a published file for the compact copy with the same results, made here. Any failure keeps the published file."""
+    path = folder / m["path"]
+    if len(forms(m)) < 2 or path.stat().st_size != m["size"]:
+        return False
+    python = os.environ.get("MOV_TO_3D_SAM31_PYTHON") or python_in(ROOT / ".venv-sam31") if path.suffix == ".safetensors" else engine_python()
+    handle, tmp = tempfile.mkstemp(dir=path.parent, prefix=".compact-")
+    os.close(handle)
+    try:
+        run([str(python), str(ROOT / "src/mov_to_3d_engine/areas_compact.py"), m["path"], str(path), tmp],
+            env=environment(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=True, timeout=900)
+        if (Path(tmp).stat().st_size, digest(tmp)) != forms(m)[1]:
+            raise ValueError("the compact copy is not the expected one")
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+        os.replace(tmp, path)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        why = (getattr(e, "stderr", None) or str(e)).strip().splitlines()[-1:]
+        log(f"{m['path']}: kept in its original size ({' '.join(why)})")
+        return False
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    log(f"{m['path']}: {m['size'] / 1e6:.0f} MB, now {m['compact']['size'] / 1e6:.0f} MB")
+    return True
+
+
+def install(log=print, compact=False, groups=None):
+    """Install the selected models, optionally compacting them on macOS."""
+    folder, missing = models_dir(), set(status(deep=True, groups=groups))
+    for m in selected(groups):
         if m["path"] in missing:
             log(f"{m['path']} ({m['size'] / 1e6:.0f} MB, {m['license']})")
             fetch(m, folder)
+        if compact:
+            shrink(m, folder, log)
     log(f"Models ready in {folder}")

@@ -467,3 +467,445 @@ def ease_anatomy(area, cuts, focal):
     if touched:
         area[field] = points
         area["transicoes_estimadas"] = touched
+
+
+def stabilize_rigid(area,row,lens):
+    """Symmetric pose refinement in image coordinates, before calibration and grip."""
+    from scipy.spatial.transform import Rotation
+    if area.get("movimento")!="rigido" or "R" not in area or "centro" not in area:return
+    states=np.asarray(area["estado"])
+    n=len(states)
+    if n<5:return
+    R=np.asarray(area["R"],float).copy()
+    T=np.asarray(area["t"],float).copy()
+    C=np.asarray(area["centro"],float).copy()
+    if R.shape!=(n,3,3) or T.shape!=(n,3) or C.shape!=T.shape:return
+    ok=np.isin(states,["estimada","detectada","medida","textura","recuperada"])
+    ok &= (C[:,2]>1e-6)&np.isfinite(C).all(1)&np.isfinite(T).all(1)
+    ok &= np.linalg.norm(R.transpose(0,2,1)@R-np.eye(3),axis=(1,2))<1e-4
+    ok &= np.linalg.det(R)>.999
+    cuts=lens.shots(n)
+    tracks=row.get("trilhas")
+    scale=row.get("escala",1.)
+    uv=C[:,:2]/np.maximum(C[:,2:],1e-6)*lens.f
+    logz=np.log(np.maximum(C[:,2],1e-6))
+    changed=[]
+    for i in np.flatnonzero(ok[1:-1]&ok[:-2]&ok[2:])+1:
+        if cuts[i-1]!=cuts[i+1]:continue
+        neighbours=np.array([i-1,i+1])
+        turn=Rotation.from_matrix(R[neighbours]@R[i].T).as_rotvec()
+        if np.linalg.norm(turn,axis=1).max()>1.25:continue
+        offset=uv[neighbours]-uv[i]
+        depth=logz[neighbours]-logz[i]
+        # A sharp change of direction can be a real bounce. Preserve a reliable tangent fit.
+        if area.get("forma_rigida") == "esfera" and states[i] == "detectada":
+            import sys
+            errors = area.get("erro_px")
+            if (sys.platform == "darwin" and errors is not None and len(errors) == n
+                    and errors[i] is not None and errors[i] * scale < 1.25
+                    and np.dot(*offset) > 0 and np.linalg.norm(offset, axis=1).min() * scale > 3
+                    and np.max(abs(depth)) < .1):
+                continue
+        # Subtract genuine acceleration measured on the same material points.
+        motion=np.zeros(2);evidence=False
+        if tracks is not None and tracks.shape[1]==n:
+            patches=tracks[:,i-1:i+2]
+            patches=patches[np.isfinite(patches).all((1,2))]
+            if len(patches)>=5:
+                acc=patches[:,[0,2]].mean(1)-patches[:,1]
+                mid=np.median(acc,axis=0)
+                if np.median(np.linalg.norm(acc-mid,axis=1))*scale<2.5:
+                    motion=mid;evidence=True
+        def gain(delta):
+            spike=np.linalg.norm(delta.mean(0))
+            drift=np.linalg.norm(delta[1]-delta[0])
+            return .92 if spike>1.1*drift else (.62 if spike>.35*drift else .28)
+        delta=offset.mean(0)-motion
+        if not evidence and np.linalg.norm(delta)*scale>20 and gain(offset)<.9:continue
+        shift=gain(offset-motion)*delta
+        dz=gain(depth)*depth.mean()
+        dr=gain(turn)*turn.mean(0)
+        # A single bad neighbour must not pull a good frame toward it.
+        for side,j in enumerate(neighbours):
+            k=2*j-i
+            if k<0 or k>=n or not ok[k] or cuts[k]!=cuts[i]:continue
+            if not evidence and np.linalg.norm(offset[side])>2*np.linalg.norm(uv[k]-uv[i])+1/scale:
+                shift=np.zeros(2)
+            if abs(depth[side])>2*abs(logz[k]-logz[i])+.005:dz=0.
+            if np.linalg.norm(turn[side])>2*np.linalg.norm(R[k]-R[i])+.01:dr=np.zeros(3)
+        if np.linalg.norm(shift)*scale<.12 and abs(dz)<.0008 and np.linalg.norm(dr)<.0015:continue
+        newC=np.r_[(uv[i]+shift)/lens.f,1.]*np.exp(logz[i]+dz)
+        adjust=Rotation.from_rotvec(dr).as_matrix()
+        newT=newC+adjust@(T[i]-C[i])
+        if newT[2]<=0:continue
+        area["R"][i]=adjust@R[i]
+        area["t"][i]=newT
+        area["centro"][i]=newC
+        changed.append(int(i))
+    if changed:area["pose_estabilizada"]=changed
+
+
+def fit_visible_axis(area,row,lens):
+    """Refine transverse slip only, preserving estimated length, tilt and depth."""
+    if area.get("forma_rigida")!="haste" or "m" not in row:return
+    scale=row['escala']
+    zoom=row.get('zoom')
+    points=np.asarray(area['pontos'])
+    shots=lens.shots(len(area['estado']))
+    t=np.asarray(area['t'])
+    body_all=points@np.asarray(area['R']).transpose(0,2,1)+t[:,None]
+    trajectory=(body_all[:,:,:2]/np.maximum(body_all[:,:,2:],1e-6)).mean(1)*lens.f*scale
+    for i,state in enumerate(area['estado']):
+        if state!='detectada':continue
+        mask=np.ascontiguousarray(row['m'][i],dtype=np.uint8)
+        x,y,w,h=cv2.boundingRect(mask)
+        if min(x,y)<2 or x+w>=mask.shape[1]-1 or y+h>=mask.shape[0]-1:continue
+        pts=cv2.findNonZero(mask).reshape(-1,2)
+        if len(pts)<60:continue
+        T,R=area['t'][i],area['R'][i]
+        f=lens.f*scale*(zoom[i] if zoom is not None else 1.)
+        center=lens.c*scale
+        body=points@R.T+T
+        if body[:,2].min()<=0:continue
+        uv=body[:,:2]/body[:,2:]*f+center
+        axis=R[:2,1]-T[:2]*R[2,1]/T[2]
+        axis/=max(np.linalg.norm(axis),1e-8)
+        side=np.array([-axis[1],axis[0]])
+        origin=T[:2]/T[2]*f+center
+        u=(uv-origin)@axis
+        length=np.ptp(u);width=np.ptp(uv@side)
+        if length<3*width or width<3:continue
+        along=(pts-origin)@axis;across=(pts-origin)@side
+        if not .73*length<np.ptp(along)<1.23*length:continue
+        bands=[]
+        for s in np.linspace(u.min()+.15*length,u.max()-.15*length,9):
+            values=across[np.abs(along-s)<.039*length]
+            if len(values)<6:continue
+            lo,hi=np.percentile(values,[3,97])
+            if .50*width<hi-lo<1.32*width:bands.append((s,(lo+hi)/2))
+        if len(bands)<6:continue
+        a,b=np.asarray(bands).T
+        slope,shift=np.polyfit(a,b,1)
+        if abs(slope)>.20 or abs(shift)>.45*width or np.median(abs(b-slope*a-shift))>.09*width:continue
+        if abs(shift)<.65:continue
+        newT=T.copy();newT[:2]+=(.38 if len(trajectory)>=5 else .72)*side*shift*T[2]/f
+        moved=points@R.T+newT
+        def hits(p):
+            hull=cv2.convexHull(np.rint(p-[x,y]).astype(np.int32))
+            return cv2.countNonZero(cv2.fillConvexPoly(np.zeros((h,w),np.uint8),hull,1)&mask[y:y+h,x:x+w])
+        if hits(moved[:,:2]/moved[:,2:]*f+center)<=hits(uv)+.002*len(pts):continue
+        # Reject edge corrections that introduce a new acceleration peak nearby.
+        if len(trajectory)>=5:
+            if i<2 or i+2>=len(trajectory) or shots[i-2]!=shots[i+2]:continue
+            if any(s!='detectada' for s in area['estado'][i-2:i+3]):continue
+            patch=trajectory[i-2:i+3].copy()
+            before=np.linalg.norm(np.diff(patch,n=2,axis=0),axis=1)
+            patch[2]=(moved[:,:2]/moved[:,2:]).mean(0)*lens.f*scale
+            after=np.linalg.norm(np.diff(patch,n=2,axis=0),axis=1)
+            if after.max()>before.max()+.1 or after[1]>=before[1] or after@after>before@before:continue
+            trajectory[i]=patch[2]
+        area['centro'][i]=area['centro'][i]+(newT-T)
+        area['t'][i]=newT
+        area.setdefault('ajuste_lateral',[]).append(i)
+
+
+def pose_memory(data,a,masks,radius=1,weight=.65,world=False,tol=0.):
+    """Short, cut-bounded pose consensus. Reject changes unsupported by silhouette."""
+    from scipy.spatial.transform import Rotation
+    n=len(a['estado'])
+    if n<2*radius+1 or a.get('memoria_pose') or a.get('inicio',0) or n!=data['quadros']:return
+    if any(p['estado']=='fixo' for p in a.get('fixo',[])):return
+    R,T,C=[np.asarray(a[k],float) for k in ('R','t','centro')]
+    v=np.asarray(a['geometria']['vertices'],float)
+    if v.ndim!=2 or len(v)<4 or len(v)>1024 or v.shape[1]!=3:return
+    w=a['mundo']
+    W=data['mundo']
+    A=np.array(W['rotacao_camera'])
+    O=np.array(W['origem_camera'])
+    Z=np.asarray(data['areas']['Camera'].get('zoom',np.ones(n)))
+    if A.shape!=(n,3,3) or Z.shape!=(n,) or T.shape!=(n,3) or C.shape!=T.shape:return
+    B=A.copy();B[:,:,2]*=Z[:,None]
+    good=np.isin(a['estado'],['medida','detectada','estimada','textura','recuperada'])&(T[:,2]>0)
+    good &= np.linalg.norm(R@R.transpose(0,2,1)-np.eye(3),axis=(1,2))<1e-4
+    good &= np.linalg.det(R)>.999
+    shot=np.searchsorted(data['cortes'],np.arange(n),side='right')
+    P=O+np.einsum('ijk,ik->ij',B,T) if world else T
+    U=A@R if world else R
+    packed=masks.ndim==2
+    L,H=a["recorte"]["lados"] if packed else masks.shape[1:][::-1]
+    f=data['focal_px']*L/data['tamanho'][0]
+    def project(r,t):
+        p=v@r.T+t
+        if p[:,2].min()<=1e-6:return
+        return p[:,:2]*f/p[:,2:]+[L/2,H/2]
+    changed=[]
+    for i in range(radius,n-radius):
+        s=slice(i-radius,i+radius+1)
+        if not good[s].all() or shot[i-radius]!=shot[i+radius] or Z[i]<=0:continue
+        if not masks[i].any():continue
+        offset=np.arange(1,radius+1)
+        ids=np.r_[i-offset,i+offset]
+        angles=Rotation.from_matrix(U[ids]@U[i].T).as_rotvec()
+        if np.linalg.norm(angles,axis=1).max()>.8:continue
+        weights=np.tile(1/offset**2,2)
+        dr=weight*np.average(angles,axis=0,weights=weights)
+        dt=weight*np.average(P[ids]-P[i],axis=0,weights=weights)
+        if world:dr=A[i].T@dr;dt=np.linalg.solve(B[i],dt)
+        if np.linalg.norm(dr)>.12 or np.linalg.norm(dt)>.05*T[i,2]:continue
+        r=Rotation.from_rotvec(dr).as_matrix()@R[i];t=T[i]+dt
+        u=project(R[i],T[i]);q=project(r,t)
+        if u is None or q is None:continue
+        shift=np.linalg.norm(u-q,axis=1)
+        if shift.max()>min(L,H)*.022 or shift.max()<.3:continue
+        both=np.vstack([u,q])
+        lo=np.maximum(np.floor(both.min(0)).astype(int)-1,0)
+        hi=np.minimum(np.ceil(both.max(0)).astype(int)+2,[L,H])
+        if (hi<=lo).any():continue
+        frame=np.unpackbits(masks[i]).reshape(H,L) if packed else masks[i]
+        b=frame[lo[1]:hi[1],lo[0]:hi[0]]
+        count=cv2.countNonZero(frame)
+        def score(x):
+            hull=cv2.convexHull(np.rint(x-lo).astype(np.int32))
+            mask=cv2.fillConvexPoly(np.zeros_like(b),hull,1)
+            hit=cv2.countNonZero(mask&b)
+            return hit/max(1,count+cv2.countNonZero(mask)-hit)
+        base=score(u)
+        if base<.45 or base>=.9999 or score(q)<base-tol:continue
+        c=t+r@R[i].T@(C[i]-T[i])
+        # Preserve any calibrated per-object metric scale.
+        old=np.asarray(w['base'][i])
+        if not np.allclose(w['origem'][i],O[i]+B[i]@T[i],atol=1e-5):continue
+        w['base'][i]=(old@R[i].T@r).tolist()
+        w['origem'][i]=(O[i]+B[i]@t).tolist()
+        w['centro'][i]=(np.asarray(w['centro'][i])+old@R[i].T@(c-C[i])).tolist()
+        a['t'][i]=t.tolist();a['R'][i]=r.tolist();a['centro'][i]=c.tolist()
+        changed.append(i)
+    if changed:a['memoria_pose']=changed
+
+
+def refine_memory(data,cache):
+    """Use material masks only for mobile solids. Leave fixed anchors and manual marks alone."""
+    from pathlib import Path
+    from areas_align import camera_distance
+    if not cache or 'Camera' not in data['areas'] or not {'rotacao_camera','origem_camera','tomada'}<=data.get('mundo',{}).keys():return
+    touched=False
+    for a in data['areas'].values():
+        if a.get('movimento')!='rigido' or not a.get('pose_estabilizada') or a.get('memoria_pose'):continue
+        if 'vertices' not in a.get('geometria',{}) or not {'base','centro','origem'}<=a.get('mundo',{}).keys():continue
+        r=a.get('recorte')
+        if not r or not r.get('arquivo') or not r.get('lados'):continue
+        path=Path(cache)/Path(r['arquivo']).name
+        if not path.is_file():continue
+        try:
+            width,height=r['lados']
+            with np.load(path,allow_pickle=False) as src:
+                packed=src[r['parte']]
+            if packed.dtype!=np.uint8 or packed.size*8!=data['quadros']*width*height:continue
+            if width*height%8 or width<=0 or height<=0:continue
+            # Keep only one unpacked mask resident. Commit atomically per object.
+            candidate=dict(a,mundo=dict(a["mundo"]))
+            for obj,keys in ((candidate,("t","R","centro")),(candidate["mundo"],("base","origem","centro"))):
+                for key in keys:obj[key]=list(obj[key])
+            pose_memory(data,candidate,packed.reshape(data["quadros"],-1))
+            if candidate.get("memoria_pose"):a.update(candidate)
+            del packed
+            touched |= bool(a.get('memoria_pose'))
+        except (KeyError,OSError,ValueError,IndexError,TypeError,np.linalg.LinAlgError,cv2.error) as exc:
+            data.setdefault('avisos',[]).append('Memória de pose indisponível · '+type(exc).__name__)
+    if touched:
+        adjusted={k:a for k,a in data['areas'].items() if a.get('memoria_pose')}
+        camera_distance(dict(data,areas=adjusted,alvos=[]))
+
+def stabilize_rods(data):
+    """Regularize apparent length without rescaling the solid. Anchor the free tip."""
+    from scipy.linalg import solveh_banded
+    from areas_align import camera_distance
+    n=data.get('quadros',0)
+    W=data.get('mundo',{})
+    if n<9 or not {'rotacao_camera','origem_camera','tomada'}<=W.keys():return
+    for key,a in data['areas'].items():
+        if (a.get('forma_rigida')!='haste' or not a.get('eixo_estimado') or a.get('inicio')
+            or a.get('movimento')!='rigido' or a.get('comprimento_estabilizado')
+            or any(x.get('estado')=='fixo' for x in a.get('fixo',[]))):continue
+        try:
+            g=a['geometria'];w=a['mundo'];v=np.asarray(g['vertices'],float)
+            occ=g.get('oclusores_2d') or []
+            if len(occ)!=n or v.shape!=(96,3) or g.get('metodo')!='haste_cilindrica':continue
+            R,T,C=[np.asarray(a[k],float) for k in ('R','t','centro')]
+            O=np.asarray(W['origem_camera']);B=np.array(W['rotacao_camera'],float)
+            Z=np.asarray(data['areas']['Camera'].get('zoom',np.ones(n)))
+            if R.shape!=(n,3,3) or B.shape!=R.shape or T.shape!=(n,3) or C.shape!=T.shape or Z.shape!=(n,):continue
+            B[:,:,2]*=Z[:,None]
+            f=float(data['focal_px']);size=np.asarray(data['tamanho'],float)
+            valid=np.isin(a['estado'],['detectada','estimada']) & (T[:,2]>np.linalg.norm(v,axis=1).max()) & (Z>0)
+            valid &= np.linalg.norm(R@R.transpose(0,2,1)-np.eye(3),axis=(1,2))<1e-4
+            valid &= np.asarray(a['origem_rotacao'])=='contorno'
+            if not valid.any():continue
+            hz=np.clip(float(data['fps'])/30,.5,3)
+            def tips(r,t):
+                p=v@r.T+t
+                uv=f*p[:,:2]/p[:,2:]
+                axis=r[:2,1]-t[:2]*r[2,1]/t[2]
+                axis/=max(1e-8,np.linalg.norm(axis))
+                s=uv@axis
+                return np.ptp(s),uv[[s.argmin(),s.argmax()]],axis
+            lengths=np.zeros(n);anchors=np.full(n,-1);ph=a.get('fases_movimento',['']*n)
+            for i in np.flatnonzero(valid):
+                L,ends,axis=tips(R[i],T[i]);lengths[i]=L
+                if L<12 or not occ[i]:continue
+                hit=[]
+                for j,end in enumerate(ends):
+                    p=end+size/2
+                    hit.append(any(cv2.pointPolygonTest(np.float32(poly)*size.astype('f'),tuple(p+axis*(2*j-1)*L*s),True)>-.045*L
+                              for poly in occ[i] if len(poly)>=3 for s in (0,.08,-.06)))
+                if sum(hit)==1:anchors[i]=int(hit[0])
+            # A stable free corner and continuing occluder support a resting rod,
+            # even across a brief missing observation. Never synthesize that observation.
+            for i in range(1,n-1):
+                if anchors[i]<0 and (occ[i] or (occ[i-1] and occ[i+1])) and valid[i] and anchors[i-1]>=0 and W['tomada'][i-1]==W['tomada'][i]:
+                    if any(anchors[k]==anchors[i-1] for k in range(i+1,min(i+4,n)) if W['tomada'][i]==W['tomada'][k] and valid[i:k+1].all()):
+                        anchors[i]=anchors[i-1]
+            support={}
+            boxes={int(q[0]):np.asarray(q[1:],float).reshape(2,2) for q in a.get('caixas',[]) if len(q)==5}
+            span=max(5,round(6*hz))
+            for i in range(span,n):
+                if not occ[i] or anchors[i]<0 or anchors[i-1]>=0 or i-1 not in boxes:continue
+                hist=slice(i-span,i)
+                if not valid[hist].all() or not all(x=='fixo' for x in ph[hist]):continue
+                if np.ptp(lengths[hist])>.06*lengths[i-1]:continue
+                ref=i-1;L,_,axis=tips(R[ref],T[ref])
+                if np.min(abs(axis))<.18:continue
+                corner=((2*anchors[i]-1)*axis>0).astype(int)
+                # end 0 is the negative tip, end 1 the positive tip
+                def free(k):return boxes[k][corner,[0,1]]
+                for k in range(i,min(n,i+round(42*hz))):
+                    if ((not occ[k] and a['estado'][k]!='ausente') or ph[k]!='fixo' and not (ph[k]=='incerto' and k+1<n and ph[k-1]==ph[k+1]=='fixo') or k not in boxes or W['tomada'][k]!=W['tomada'][ref]
+                        or k in data.get('cortes',[]) or abs(Z[k]/Z[ref]-1)>.04):break
+                    diff=free(k)-free(ref)
+                    if np.linalg.norm(diff)>.17*L or np.linalg.norm(free(k)-free(k-1))>.07*L:break
+                    if not valid[k]:
+                        if a['estado'][k]=='ausente' and valid[k-1]:continue
+                        break
+                    if abs(axis@tips(R[k],T[k])[2])<.90 or lengths[k]>1.08*L:break
+                    support[k]=(ref,diff)
+            changed=[];new=dict(a,mundo=dict(w))
+            for obj,fields in [(new,['R','t','centro']),(new['mundo'],['base','origem','centro'])]:
+                for field in fields:obj[field]=list(obj[field])
+            cuts=np.r_[0,np.flatnonzero(np.diff(W['tomada']))+1,data.get('cortes',[]),n].astype(int)
+            valid &= lengths>12
+            limits=np.unique(np.r_[cuts,np.flatnonzero(np.diff(valid))+1])
+            for start,end in zip(limits,limits[1:]):
+                m=end-start
+                if m<3 or (m<9 and start not in support) or not valid[start] or not (anchors[start:end]>=0).any():continue
+                ids=np.arange(start,end);y=np.log(lengths[ids]);weights=np.ones(m)
+                # A partial silhouette is a lower bound. Give isolated contractions less weight.
+                radius=max(3,round(6*hz))
+                for j,i in enumerate(ids):
+                    if anchors[i]<0:continue
+                    local=y[max(0,j-radius):j+radius+1]
+                    if y[j]<np.max(local)-.10:weights[j]=.09
+                # A fast collapse followed by a matching return under the same occluder
+                # should not shrink the guide to the exposed fraction.
+                span=max(5,round(hz*16))
+                for j,i in enumerate(ids):
+                    if anchors[i]<0:continue
+                    left=np.max(y[max(0,j-span):j+1]);right=np.max(y[j:j+span+1])
+                    if min(left,right)-y[j]>.19 and abs(left-right)<.65:
+                        weights[j]=.004
+                    if i in support:y[j]=np.log(lengths[support[i][0]]);weights[j]=1
+                if np.max(abs(np.diff(np.log(lengths[ids]))))<.035 and not support:continue
+                lam=24*hz**4
+                ab=np.zeros((3,m));ab[0]=weights
+                for offset,value in enumerate([1,4,1]):ab[0,offset:offset+m-2]+=value*lam
+                ab[1,:-2]-=2*lam;ab[1,1:-1]-=2*lam;ab[2,:-2]=lam
+                fit=solveh_banded(ab,weights*y,lower=True)
+                for j,i in enumerate(ids):
+                    target=np.exp(fit[j]);L,ends,axis=tips(R[i],T[i]);anchor=anchors[i]
+                    if i not in support and (anchor<0 or abs(target/L-1)<.006):continue
+                    target=np.clip(target,L*.94,L*1.75)
+                    origin=ends[anchor]/f;r=R[i].copy();t=T[i].copy()
+                    if i in support:
+                        ref,diff=support[i];r=R[ref].copy();t=T[ref].copy()
+                        t[:2]+=diff*t[2]/f
+                    else:
+                        for _ in range(6):
+                            current,points,_=tips(r,t)
+                            z=t[2]*np.clip(current/target,.55,1.55)
+                            if z<=np.linalg.norm(v,axis=1).max():break
+                            t[:2]+=(origin-points[anchor]/f)*t[2]+origin*(z-t[2]);t[2]=z
+                        actual,points,_=tips(r,t)
+                        if abs(actual/target-1)>.012 or np.linalg.norm(points[anchor]-origin*f)>.025*L:continue
+                    old=np.asarray(w['base'][i])
+                    if not np.allclose(w['origem'][i],O[i]+B[i]@T[i],atol=1e-5):continue
+                    c=t+r@R[i].T@(C[i]-T[i])
+                    new['mundo']['base'][i]=(old@R[i].T@r).tolist()
+                    new['mundo']['origem'][i]=(O[i]+B[i]@t).tolist()
+                    new['mundo']['centro'][i]=(np.asarray(w['centro'][i])+old@R[i].T@(c-C[i])).tolist()
+                    new['t'][i]=t.tolist();new['R'][i]=r.tolist();new['centro'][i]=c.tolist()
+                    changed.append(int(i))
+            if changed:
+                new['comprimento_estabilizado']=changed
+                camera_distance(dict(data,areas={key:new},alvos=[]))
+                a.update(new)
+        except (KeyError,ValueError,IndexError,TypeError,np.linalg.LinAlgError,cv2.error) as exc:
+            data.setdefault('avisos',[]).append('Estabilização de haste indisponível · '+type(exc).__name__)
+
+def recover_supported_rods(data, cache):
+    """Bridge one missing pose only inside a supported, masked rest sequence."""
+    import areas_visible
+    from areas_align import camera_distance
+    if not cache or data.get('opcoes',{}).get('recuperacao')=='off': return
+    W=data.get('mundo',{})
+    for key,a in data['areas'].items():
+        if (a.get('forma_rigida')!='haste' or a.get('movimento')!='rigido' or
+            a.get('manual') or a.get('travada') or a.get('inicio') or not a.get('eixo_estimado')):continue
+        stable=set(a.get('comprimento_estabilizado',[]))
+        if not stable or 'ausente' not in a.get('estado',[]):continue
+        try:
+            boxes={int(q[0]):np.array(q[1:],float) for q in a['caixas']}
+            g=dict(a['geometria']);occ=g.pop('oclusores_2d')[:]
+            new=dict(a,geometria=g,mundo=dict(a['mundo']))
+            for ob,fields in [(new,('estado','origem_rotacao','R','t','centro')),(new['mundo'],('base','origem','centro'))]:
+                for k in fields:ob[k]=list(ob[k])
+            candidates=[]
+            for i,s in enumerate(a['estado']):
+                l,h=i-1,i+1
+                if s!='ausente' or not {l,h}<=stable or not {l,i,h}<=boxes.keys():continue
+                if (a['origem_rotacao'][i]!='ligacao' or not occ[l] or not occ[h] or
+                    any(a['estado'][j]!='detectada' for j in (l,h)) or
+                    any(j in data.get('cortes',[]) for j in (i,h)) or
+                    any(a['fases_movimento'][j]!='fixo' or W['tomada'][j]!=W['tomada'][i] for j in (l,i,h))):continue
+                if not any(o.get('nome')=='hand' and areas_visible._reading(o,i) in ('medida','detectada') for o in data['areas'].values()):continue
+                if not np.allclose(a['R'][l],a['R'][h],atol=1e-6):continue
+                x,y=map(lambda j:np.array(a['t'][j]),(l,h))
+                if x[2]<=0 or abs(y[2]-x[2])>1e-6 or np.linalg.norm(x-y)>.015*x[2]:continue
+                b=boxes[i];size=np.linalg.norm(b[2:]-b[:2])
+                if size<12 or np.any(b[2:]<=b[:2]) or np.linalg.norm(b-(boxes[l]+boxes[h])/2)>.12*size:continue
+                if not np.allclose([a['centro'][l],a['centro'][h]],[x,y]):continue
+                new['estado'][i]='estimada';candidates.append(i)
+            if not candidates:continue
+            shadow=dict(data,areas=dict(data['areas'],**{key:new}))
+            areas_visible.preserve(shadow,cache)
+            recovered=[]
+            for i in candidates:
+                mask=g.get('oclusores_2d',[None]*data['quadros'])[i]
+                if not mask:
+                    new['estado'][i]='ausente';continue
+                t=np.mean([a['t'][i-1],a['t'][i+1]],axis=0)
+                r=np.array(a['R'][i-1])
+                B=np.array(W['rotacao_camera'][i],float)
+                B[:,2]*=data['areas']['Camera'].get('zoom',[1]*data['quadros'])[i]
+                base=np.asarray(a["mundo"]["base"][i])@np.asarray(a["R"][i]).T@r;origin=W['origem_camera'][i]+B@t
+                if not np.isfinite(origin).all() or not np.isfinite(base).all():return
+                for k in ('t','centro'):new[k][i]=t.tolist()
+                new['mundo']['origem'][i]=origin.tolist()
+                new['mundo']['centro'][i]=np.mean([a['mundo']['centro'][i-1],a['mundo']['centro'][i+1]],axis=0).tolist()
+                new['mundo']['base'][i]=base.tolist();new['R'][i]=r.tolist()
+                occ[i]=mask;recovered.append(i)
+            if recovered:
+                g['oclusores_2d']=occ
+                new['ponte_apoio']=recovered
+                camera_distance(dict(data,areas={key:new},alvos=[]))
+                a.update(new)
+        except (KeyError,ValueError,IndexError,TypeError,OSError,cv2.error) as exc:
+            data.setdefault('avisos',[]).append('Recuperação de haste indisponível · '+type(exc).__name__)

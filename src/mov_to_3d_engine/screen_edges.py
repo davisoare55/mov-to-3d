@@ -94,17 +94,25 @@ def stable_lines(rows, cuts=(), scale=1.):
     """Smooth observed slopes and intersections separately within each continuous shot."""
     if len(rows) < 3:
         return rows
-    from scipy.sparse import diags
-    from scipy.sparse.linalg import spsolve
+    from scipy.linalg import solveh_banded
 
     def fit(x, strength, tolerance):
+        # Lower bands of strength * D.T @ D for the second difference D.
+        # Accumulate overlapping rows explicitly, including the n=3 case.
         n = len(x)
-        d = diags([1., -2., 1.], [0, 1, 2], shape=(n-2, n))
-        penalty = (strength * (d.T @ d)).tocsc()
+        bands = np.zeros((3, n))
+        diag = np.zeros(n)
+        diag[:-2] += strength
+        diag[1:-1] += 4 * strength
+        diag[2:] += strength
+        bands[1, :-2] -= 2 * strength
+        bands[1, 1:-1] -= 2 * strength
+        bands[2, :-2] = strength
         z = x
         for _ in range(6):
             w = 1 / np.sqrt(1 + ((z-x)/tolerance)**2)
-            z = spsolve(penalty + diags(w), w*x)
+            bands[0] = diag + w
+            z = solveh_banded(bands, w*x, lower=True)
         return z
 
     data = np.array(rows, dtype=float)

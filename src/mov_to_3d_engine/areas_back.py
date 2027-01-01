@@ -54,8 +54,9 @@ def even(gray, free):
     return np.uint8(np.clip(128 + 50 * np.where(free, v, 0), 0, 255))
 
 
-def blobs(frames, hide, cuts=()):
+def blobs(frames, hide, cuts=(), lines=None, many=None):
     """Trilhas (P, quadros, 2) em pixels de frames. hide: (quadros, h, w) do que não é cenário."""
+    LINES, MANY = lines or globals()["LINES"], many or globals()["MANY"]
     n, (h, w) = len(frames), frames[0].shape[:2]
     k = k_ = LINES / max(h, w)
     leaps = {}
@@ -402,7 +403,7 @@ def lens_of_motion(O, lens, world, zoom, log=print, step=1.25, few=2500, least=.
     return photo * step**k
 
 
-def rescue(read, background, links, world, lens, known, cache=None, log=print):
+def rescue(read, background, links, world, lens, known, cache=None, log=print, kit=None):
     """Câmera que gira e muda o zoom diante de um fundo difícil.
 
     read(): (quadros, escala). known: a distância focal foi informada. Devolve as contas ou None.
@@ -420,9 +421,10 @@ def rescue(read, background, links, world, lens, known, cache=None, log=print):
         log("Fundo difícil reaproveitado")
         return dict(z, focal=float(z["focal"]))
     log("Fundo difícil: lendo de novo, sem a gente")
-    frames, scale = read()
+    kit = kit or {}
+    frames, scale = (kit["frames"], kit["scale"]) if "frames" in kit else read()
     report("Fundo · isolando pessoas|Background · isolating people")
-    hide = crowd(frames, people, lens.cuts)
+    hide = kit["crowd"] if "crowd" in kit else crowd(frames, people, lens.cuts)
     T = (blobs(frames, hide, lens.cuts) + .5) / scale - .5
     del frames
     links = np.array(links, np.float32).reshape(-1, n, 2)

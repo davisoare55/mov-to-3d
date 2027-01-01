@@ -33,7 +33,13 @@ mov-to-3d = "mov_to_3d.cli:main"
 Source = "https://github.com/davisoare55/mov-to-3d"
 
 [dependency-groups]
-dev = ["hypothesis>=6.100", "pytest>=9", "ruff>=0.14"]
+dev = [
+    "hypothesis>=6.100",
+    "manifold3d>=4.0.0",
+    "pytest>=9",
+    "ruff>=0.14",
+    "trimesh>=5.2.6",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mov_to_3d"]

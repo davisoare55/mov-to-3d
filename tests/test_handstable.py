@@ -42,3 +42,19 @@ def test_contact_and_motion():
     seq[2] = dict(frame(8), contato_estimado=1)
     run(seq)
     assert seq[2]["vertices"] == frame(8)["vertices"]
+
+
+def test_finger_contours_preserve_narrow_gaps():
+    import cv2
+    from areas_oblique import contours
+    mask = np.zeros((160, 120), np.uint8)
+    cv2.ellipse(mask, (58, 105), (34, 39), 0, 0, 360, 1, -1)
+    for x, y in [(31, 49), (47, 26), (63, 20), (79, 43)]:
+        cv2.line(mask, (x, 95), (x, y), 1, 11)
+    def errors(paths):
+        canvas = np.zeros_like(mask)
+        cv2.fillPoly(canvas, [np.int32(np.array(path)*[120, 160]) for path in paths], 1)
+        return np.count_nonzero(canvas != mask)
+    assert contours(mask) == contours(mask, epsilon=2.)
+    assert errors(contours(mask, epsilon=1.)) < errors(contours(mask))
+    assert contours(mask*0, epsilon=1.) == []

@@ -120,9 +120,32 @@ def linked_mesh(source,d):
     import zipfile
     path = Path(source).with_suffix(".mhr.npz")
     meta = d["areas"].get("Corpo",{}).get("mhr") or {}
-    if not meta.get("sha256") or path.is_symlink() or meta.get("arquivo") != path.name:
+    if not isinstance(meta,dict) or not meta.get("sha256"):
         return {}
     try:
+        name=meta.get("arquivo")
+        if name != path.name:
+            # O leitor .mov3d extrai o rastreio como result.json, mas conserva
+            # o nome e o hash do MHR originais. Só vincular membros do pacote.
+            src=Path(source)
+            manifest=src.with_name("project.json")
+            if (src.name!="result.json" or src.is_symlink() or not src.is_file()
+                    or not isinstance(name,str) or not name.endswith(".mhr.npz")
+                    or Path(name).name!=name or len(name.encode())>255
+                    or any(c in name for c in ("\0",":","\\"))
+                    or manifest.is_symlink() or not manifest.is_file()
+                    or manifest.stat().st_size>4*1024**2):
+                return {}
+            doc=json.loads(manifest.read_bytes())
+            if (not isinstance(doc,dict) or doc.get("format")!="mov3d" or doc.get("system")!="mac"
+                    or type(doc.get("version")) is not int or doc["version"]!=1
+                    or not isinstance(doc.get("session"),dict) or doc["session"].get("result")!=src.name
+                    or not isinstance(doc.get("members"),list) or doc["members"].count(name)!=1
+                    or doc["members"].count(src.name)!=1):
+                return {}
+            path=src.with_name(name)
+        if path.is_symlink() or not path.is_file():
+            return {}
         with path.open("rb") as stream:
             if os.fstat(stream.fileno()).st_size > 320000000:
                 return {}
@@ -141,7 +164,8 @@ def linked_mesh(source,d):
         if (V.ndim!=3 or V.shape[2]!=3 or len(V)!=len(frames) or len(V)>d["quadros"]
             or F.ndim!=2 or F.shape[1]!=3 or len(F)>50000 or F.dtype.kind not in "iu"
             or F.min()<0 or F.max()>=V.shape[1] or not np.isfinite(V).all()
-            or not np.isfinite(frames).all()):
+            or not np.isfinite(frames).all() or len(np.unique(frames))!=len(frames)
+            or (frames<0).any() or (frames>=d["quadros"]).any() or (frames!=np.floor(frames)).any()):
             return {}
         return {int(t):(v,F) for t,v in zip(frames,V)}
     except (OSError,ValueError,TypeError,IndexError,KeyError,EOFError,zipfile.BadZipFile):
@@ -158,12 +182,20 @@ def export(video,source,dest,cache,measure=0,light=False):
     if len(shots)!=n:
         raise ValueError("Número de quadros incompatível")
     mesh={} if measure or light else linked_mesh(source,d)
-    masks=outlined(d,cache)
+    names={}
+    suffix=[];extra_count=0
+    # Contornos visíveis viajam com a cena. Sem evidência, mantém o fluxo anterior.
+    if d.get("tamanho") and d.get("opcoes",{}).get("recuperacao") != "off":
+        from areas_layers import work_size, build
+        masks,names = build(d,cache,work_size(*d["tamanho"],F.G.WIDTH))
+    else:
+        masks=outlined(d,cache)
     edges=[0,*(np.flatnonzero(np.diff(shots))+1).tolist(),n]
     header=b"TA4D0002"+hashlib.sha256(raw).digest()+struct.pack("<I",n)
     index=np.zeros((n,4),"<u4")
     dest=Path(dest)
     dest.parent.mkdir(parents=True,exist_ok=True)
+    regional = np.zeros((n,32,32,2),np.float32) if cache and not measure and not light and n<=4096 else None
     report=[]
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         path=Path(tmp)/"scene"
@@ -198,11 +230,35 @@ def export(video,source,dest,cache,measure=0,light=False):
                 if "polimento" in d:
                     from areas_polish import audit
                     b["info"]["apoio_4d"]=audit(d,b,lo,hi)
+                if regional is not None:
+                    from areas_interaction import motion_grid
+                    try:
+                        regional[lo:hi]=motion_grid(d,b.get("brief"),lo,hi)
+                    except (ValueError,KeyError,IndexError,TypeError) as exc:
+                        print("Apoio regional 4D indisponível",type(exc).__name__)
+                        regional=None
                 offset=write_shot(stream,b,index,lo,hi,offset)
+                # Append only after the final shot. No orbital sample ever enters
+                # the measured ranges or affects an old reader, including its focus.
+                if not (measure or light) and d.get("opcoes",{}).get("automatico"):
+                    import areas_surround as orbit
+                    try:
+                        extra,coverage=orbit.complete(d,b,lo,hi,None if masks is None else masks[lo:hi],
+                                                      names,mesh,orbit.LIMIT-extra_count)
+                        if extra is not None:
+                            suffix.append(pack(extra,lo))
+                            extra_count+=len(extra["born"])
+                        if coverage:
+                            b["info"]["lados_4d"]=coverage
+                        del extra
+                    except orbit.FAIL as exc:
+                        b["info"]["lados_4d"]={"indisponivel":type(exc).__name__}
                 report.append(dict(b["info"],inicio=lo,fim=hi))
                 del b
             if not offset:
                 raise ValueError("Não há pontos suficientes para reconstruir essas tomadas")
+            for layer in suffix:
+                stream.write(layer)
             stream.seek(len(header))
             stream.write(index.tobytes())
         if "polimento" in d:
@@ -214,6 +270,13 @@ def export(video,source,dest,cache,measure=0,light=False):
             note.write_text(json.dumps(audit_result))
             os.replace(note,str(dest)+".audit.json")
         os.replace(path,dest)
+        if regional is not None and "primeiro_quadro" in d:
+            from areas_interaction import prior_path
+            from areas_sensor import save_part
+            try:
+                save_part(prior_path(cache,video,d["primeiro_quadro"],n),dict(grid=regional))
+            except OSError as exc:
+                print("Cache regional 4D indisponível",exc.errno)
     return report
 
 

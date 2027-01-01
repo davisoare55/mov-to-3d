@@ -248,3 +248,17 @@ def test_foot_mask_that_jumps_to_the_other_foot_is_split_by_side(tmp_path):
     assert (tmp_path / a["recorte"]["arquivo"]).is_file()
     cut = own_foot([row(jump)], P, cuts=(11,), cache=tmp_path)
     assert len(cut) == 1                                    # troca num corte já é outro plano
+
+
+def test_look_at_restarts_after_each_cut():
+    cuts = [100, 200, 300, 400, 500]
+    frames = T.look_at(600, cuts)
+    assert len(frames) == 30
+    for start in range(0, 600, 100):
+        assert [i-start for i in frames if start <= i < start+100] == [0, 30, 60, 90, 99]
+    assert T.look_at(0) == []
+    assert T.look_at(1) == [0]
+    assert T.look_at(5, [4, 4, 1, -1, 5, 2]) == [0, 1, 2, 3, 4]
+    for n in [2, 30, 31, 45, 95, 300, 600]:
+        original = np.unique(np.linspace(0, n-1, max(2, round((n-1)/30)+1)).round().astype(int))
+        np.testing.assert_array_equal(T.look_at(n), original)

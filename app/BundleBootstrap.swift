@@ -161,25 +161,43 @@ struct PackagedEngine: Sendable {
     }
 
     /// Call from the explicit setup flow only. The --check route calls load(), never prepare().
-    private struct Model: Decodable { let path:String, size:Int, sha256:String, skip:String? }
+    private struct Form: Decodable { let size:Int, sha256:String }
+    private struct Model: Decodable { let path:String, size:Int, sha256:String, skip:String?, compact:Form? }
     private var receiptKey:String {
         "modelConsent." + (manifest.files["THIRD_PARTY.md"] ?? "") + "." + (manifest.files["src/mov_to_3d/models.json"] ?? "")
     }
     var hasConsent:Bool { UserDefaults.standard.bool(forKey:receiptKey) }
-    func modelsReady(in support:URL) -> Bool {
-        do {
-            let file = "src/mov_to_3d/models.json"
-            let catalog = try Self.regularData(root(in:support).appendingPathComponent(file))
-            guard Self.digest(catalog)==manifest.files[file] else { return false }
-            let items = try JSONDecoder().decode([Model].self,from:catalog).filter { $0.skip != "darwin" }
-            for item in items {
-                var url = support.appendingPathComponent("models")
-                for part in try Self.parts(item.path) { url.appendPathComponent(String(part)) }
-                let data = try Self.regularData(url,limit:item.size)
-                guard data.count==item.size,Self.digest(data)==item.sha256 else {return false}
+    struct GroupInfo: Identifiable, Sendable {
+        let id: String
+        var bytes = 0
+        var disk = 0
+    }
+    func modelGroups(in support: URL) throws -> [GroupInfo] {
+        let file = "src/mov_to_3d/models.json"
+        let data = try Self.regularData(root(in:support).appendingPathComponent(file))
+        guard Self.digest(data)==manifest.files[file] else { throw InvalidBundle(reason:"Invalid catalog") }
+        let entries = try JSONDecoder().decode([Model].self,from:data)
+        var groups = [String:GroupInfo]()
+        for item in entries where item.skip != "darwin" {
+            let path = try Self.parts(item.path)
+            guard let first = path.first else { throw InvalidBundle(reason:"Missing group") }
+            let key = String(first)
+            var group = groups[key] ?? GroupInfo(id:key)
+            let url = support.appendingPathComponent("models").appendingPathComponent(item.path)
+            var found = 0
+            if let content = try? Self.regularData(url,limit:item.size) {
+                let expected = content.count==item.compact?.size ? item.compact?.sha256 : content.count==item.size ? item.sha256 : nil
+                if let expected, Self.digest(content)==expected { found = content.count }
             }
-            return !items.isEmpty
-        } catch { return false }
+            if found == 0 { group.bytes += item.size }
+            group.disk += found == 0 ? (item.compact?.size ?? item.size) : found
+            groups[key] = group
+        }
+        guard !groups.isEmpty else { throw InvalidBundle(reason:"Empty catalog") }
+        return groups.values.sorted { $0.disk < $1.disk }
+    }
+    func modelsReady(in support:URL) -> Bool {
+        (try? modelGroups(in:support).allSatisfy { $0.bytes == 0 }) ?? false
     }
     func restore(in support:URL) throws -> Bool {
         if !installed(in:support) {
@@ -188,11 +206,11 @@ struct PackagedEngine: Sendable {
                 realDirectory($0) && (try? Self.regularData($0.appendingPathComponent("mov-to-3d/.ready"),limit:256)) != nil }) else {return false}
             try prepare(in:support)
         }
-        if hasConsent && !modelsReady(in:support) {try prepare(in:support,models:true)}
+        // Repairs and additional groups always require an explicit download action.
         return true
     }
 
-    func prepare(in support: URL, models: Bool = false) throws {
+    func prepare(in support: URL, models: Bool = false, group: String? = nil) throws {
         let fm = FileManager.default
         let root = root(in: support)
         let engine = root.deletingLastPathComponent()
@@ -279,10 +297,10 @@ struct PackagedEngine: Sendable {
             guard installed(in: support) else { throw InvalidBundle(reason: "Engine setup did not pass verification") }
         }
         if models {
+            let modelSetup = "import sys; from mov_to_3d.models import install; install(compact=True, groups=sys.argv[1:] or None)"
+            try Self.run(root.appendingPathComponent(".venv/bin/python"), ["-c", modelSetup] + (group.map { [$0] } ?? []),
+                         from: root, environment: env, step: "Downloading tracking models", timeout: 3600)
             UserDefaults.standard.set(true,forKey:receiptKey)
-            if modelsReady(in:support) {return}
-            try Self.run(cli, ["models", "--accept-licenses"], from: root, environment: env,
-                         step: "Downloading tracking models", timeout: 3600)
         }
     }
 }

@@ -189,9 +189,9 @@ def align(g,bits,size,F,c,shots,phone):
                 g['R'][j],g['t'][j]=R.tolist(),t.tolist()
 
 
-def contours(mask):
+def contours(mask, *, epsilon=2.):
     cs=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)[0]
-    return [(cv2.approxPolyDP(c,2.,True).reshape(-1,2)/np.array(mask.shape[::-1])).tolist()
+    return [(cv2.approxPolyDP(c,epsilon,True).reshape(-1,2)/np.array(mask.shape[::-1])).tolist()
             for c in sorted(cs,key=cv2.contourArea,reverse=True)[:5] if cv2.contourArea(c)>60]
 
 

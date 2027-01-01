@@ -65,8 +65,16 @@ class Same:
 
     @staticmethod
     def spot(m):
-        y, x = np.nonzero(m)
-        return np.array([x.mean(), y.mean()]), float(np.sqrt(len(x)))
+        # Momentos binários na caixa exata, sem duas listas de coordenadas.
+        if m.dtype not in (np.bool_, np.uint8):
+            m = (m != 0)
+        mask = m.view(np.uint8)
+        x, y, w, h = cv2.boundingRect(mask)
+        if not w:
+            return np.full(2, np.nan), 0.
+        moments = cv2.moments(mask[y:y+h, x:x+w], binaryImage=True)
+        n = moments["m00"]
+        return np.array([(moments["m10"] + n*x)/n, (moments["m01"] + n*y)/n]), float(np.sqrt(n))
 
     def add(self, f, m):
         self.seen[f] = self.spot(m)
@@ -147,10 +155,31 @@ class Trace:
             _, v, _, p = cv2.minMaxLoc(R)
             if best is None or v > best[0]:
                 far = np.hypot(y - p[1], x - p[0]) > S
-                best = v, p, R[far].max() if far.any() else -1., Q[p[1], p[0]]
+                best = v, p, R[far].max() if far.any() else -1., Q[p[1], p[0]], Q
         if best is None or best[3] < .6 or best[2] > best[0] - .08:
             return None
-        return np.asarray(at) + (np.array(best[1]) - reach * S) / k, float(best[3])
+        peak = self._peak(best[4], best[1])
+        return np.asarray(at) + (peak - reach * S) / k, float(best[3])
+
+    @staticmethod
+    def _peak(q, point):
+        """Refina só o pico já aceito, com máximo local estável a até meio pixel."""
+        x, y = point
+        base = np.asarray(point, float)
+        if not (0 < x < q.shape[1]-1 and 0 < y < q.shape[0]-1):
+            return base
+        a = q[y-1:y+2, x-1:x+2].astype(float)
+        v = a[1, 1]
+        if not np.isfinite(a).all() or a.min() <= -1 or v < a.max():
+            return base
+        xx, yy = 2*v-a[1, 0]-a[1, 2], 2*v-a[0, 1]-a[2, 1]
+        xy = (a[0, 2]+a[2, 0]-a[0, 0]-a[2, 2]) / 4
+        det = xx*yy - xy*xy
+        if min(xx, yy) < 1e-5 or det < 1e-4*(xx+yy)**2:
+            return base
+        gx, gy = (a[1, 2]-a[1, 0])/2, (a[2, 1]-a[0, 1])/2
+        delta = np.array([yy*gx-xy*gy, xx*gy-xy*gx]) / det
+        return base + delta if np.max(np.abs(delta)) <= .5 else base
 
     def _shape(self, h, w):
         """Peso da comparação: a cabeça e os ombros, sem o fundo em volta, que muda quando a pessoa anda."""

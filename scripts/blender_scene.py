@@ -1,6 +1,7 @@
 """Roda dentro do Blender: monta o resultado em uma cena vazia e salva. Chamado por export_studio.py."""
 from pathlib import Path
 import sys
+import os
 
 import bpy
 
@@ -13,6 +14,9 @@ from mov_to_3d_engine.areas_ui import montar
 scene = bpy.context.scene
 scene.name = "MOV to 3D"
 group, camera = montar(result, video, scene)
+if os.getenv("MOV3D_MAC_HUD") == "1":
+    from mov_to_3d_engine.areas_visual import particles
+    particles(group)
 if pack:
     montar_gaussianos(pack, group, list(group["instantes"]))
 assert scene.camera and len(group.objects) > 1

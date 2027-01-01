@@ -1,8 +1,10 @@
 # MOV.3D
 
-**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-7/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/latest/download/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/latest/download/mov-to-3d.zip)**
+**[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-7/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/download/mac-build-7/MOV.3D-Mac-arm64.dmg)**  |  **[Código-fonte · ZIP](https://github.com/davisoare55/mov-to-3d/releases/download/mac-build-7/mov-to-3d.zip)**
 
 Rastreamento local de câmera, corpo e objetos a partir de um vídeo. Mac e Windows exportam para Blender, After Effects e Fusion. O app de Windows ainda não tem assinatura digital.
+
+**Mac Build 7** requer chip Apple e macOS 15 ou posterior. Abra o DMG e arraste MOV.3D para Aplicativos. A primeira configuração baixa dependências. Os modelos exigem aceite separado. Para usar várias câmeras, instale FFmpeg e ffprobe pelo Homebrew. Esta versão tem assinatura ad hoc e não foi notarizada pela Apple.
 
 ## Demos
 

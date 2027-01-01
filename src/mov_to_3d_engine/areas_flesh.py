@@ -15,6 +15,7 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 
+import areas_compact
 import areas_cpu
 from areas_clip import seek
 
@@ -33,7 +34,7 @@ def load(folder):
     bits, group = bits["bits_by_module"], bits["group_size"]
     nn.quantize(model, group_size=group, bits=4, class_predicate=lambda k, m: dict(bits=bits[k], group_size=group) if k in bits else False)
     model.load_all_weights(str(folder))
-    raw = mx.load(str(folder / "model.safetensors"))    # o leitor pula o viés de k_proj, que na versão compacta é usado
+    raw = areas_compact.load(folder / "model.safetensors")    # o leitor pula o viés de k_proj, que na versão compacta é usado
     model.load_weights([(k + ".biases", raw[k + ".biases"]) for k in bits if k.endswith(".k_proj")], strict=False)
     model.eval()
     return swift(model) if roomy() else areas_cpu.dense(model)

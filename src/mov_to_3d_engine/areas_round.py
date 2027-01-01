@@ -9,6 +9,7 @@ entre duas referências que se reconhecem é repartido pelo caminho.
 Unidades internas: a altura da lata vale 1 e o eixo dela é o Y.
 """
 import cv2
+from areas_masks import bounds
 import numpy as np
 
 import areas_solve as S
@@ -297,7 +298,7 @@ def cover(E, f, B, R, t):
 
 def crop(gray, m):
     """(x, y, imagem) em volta da peça, com folga."""
-    x, y, w, h = cv2.boundingRect(m.astype(np.uint8))
+    x, y, w, h = bounds(m)
     e = int(.25 * max(w, h)) + 8
     x0, y0 = max(0, x - e), max(0, y - e)
     return x0, y0, gray[y0:y + h + e, x0:x + w + e].copy()
@@ -445,8 +446,12 @@ class Map:
         return np.linalg.norm(self.E.lens.project(p[0] @ R.T + t) - p[1], axis=1)
 
     def near(self, g, reach):
-        k = np.flatnonzero(self.ok & (self.shot == self.shot[g]))
-        k = k[(np.abs(k - g) <= reach) & (k != g)]
+        # A janela de fluxo é local. Preserve a ordem nos empates do argsort.
+        g = int(g)
+        lo,hi = max(0,g-reach),min(len(self.ok),g+reach+1)
+        valid = self.ok[lo:hi] & (self.shot[lo:hi] == self.shot[g])
+        valid[g-lo] = False
+        k = np.flatnonzero(valid) + lo
         return list(k[np.argsort(np.abs(k - g))])
 
     def sources(self, g):
@@ -519,16 +524,19 @@ class Map:
 
     def add(self, g, b, found, src):
         self.R[g], self.t[g], self.ok[g], self.hits[g] = b["R"], b["t"], True, b["soma"]
+        # grow insere g uma única vez. Só as novas ligações podem pedir ajuste.
+        incoming = set()
         for many, k, R, t in found:
             Q = b["R"].T @ R                    # quanto o giro medido difere do guardado
             if many >= 10 and Q[1, 1] > .9:
+                incoming.add(k)
                 self.edges[k, g] = float(np.arctan2(Q[0, 2] - Q[2, 0], Q[0, 0] + Q[2, 2])), min(many, 60.)
         for k in self.near(g, 1):
             self.edges.setdefault((k, g), (0., 15.))
         known = any((self.miss(src[k], b["R"], b["t"]) < 2.5).sum() > 60 for k in self.keys if k in src)
         if not known and all(abs(k - g) > 2 for k in self.keys):
             self.keys.append(g)
-        if any(abs(h) > .1 and w >= 15 for (k, j), (h, w) in self.edges.items() if j == g):
+        if any(abs(h) > .1 and w >= 15 for h, w in (self.edges[k,g] for k in incoming)):
             self.even()
 
     def even(self):
@@ -619,6 +627,8 @@ class Map:
         """Do quadro inicial para os lados; o que não se resolve fica para depois, quando houver mais referências."""
         able = np.array([self.E.tem[f] and f in self.look.im for f in range(len(self.ok))])
         tried = {}
+        total = max(1,int(able.sum()))
+        solved = int(self.ok.sum())
         for turn, need in enumerate((30, 20, 14, 10)):
             fresh = True
             while fresh:
@@ -637,10 +647,11 @@ class Map:
                         continue
                     if b["maior"] >= need or (close and b["fluxo"] >= need and b["parte"] > .35):
                         self.add(g, b, found, src)
+                        solved += 1
                         tried.pop(g)
                         fresh = True
                         if tell:
-                            tell(self.ok.sum() / max(able.sum(), 1))
+                            tell(solved / total)
                 if self.talk:
                     self.talk(f"passada {turn}: {self.ok.sum()} de {able.sum()}, {len(self.keys)} referências")
         self.even()
@@ -800,6 +811,12 @@ def finish(m, a, tc, cuts, rounds=9):
     return R, t, W, p, err, rim, turned, count, same
 
 
+def height(z, units, ok, guess):
+    """Altura da peça pela distância lida em todos os quadros resolvidos: um quadro só pode estar errado."""
+    use = ok & np.isfinite(z) & (z > 0) & (units > 0)
+    return float(np.median(z[use] / units[use])) if use.any() else guess
+
+
 def solve_round(row, lens, z, camera=None, cuts=(), log=None, tell=None):
     """Pose da peça redonda em todos os quadros. None quando a estampa não deixa reconhecer a peça."""
     a, _ = SHAPES[row["nome"]]
@@ -836,6 +853,7 @@ def solve_round(row, lens, z, camera=None, cuts=(), log=None, tell=None):
         s.grow(f0, tell)
     if s.ok.sum() < .3 * E.tem.sum():
         return None
+    guess = height(z, s.t[:, 2], s.ok & E.tem, guess)
     size = world_scale(s.R, s.t, s.ok, Rc, tc, guess, cuts=cuts) if walk else guess
     R, t, W, p, err, rim, turned, count, same = finish(s, a, tc / size, cuts)
     good = E.tem & np.isfinite(rim) & (rim < 4) & turned

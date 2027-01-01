@@ -52,3 +52,19 @@ def test_linked_hand_side_and_plane():
     a=select_targets(r,[dict(tipo="mao",lado="direita",articulacao="indicador",plano="P")])[0]
     assert a["id"]=="Mao_2" and a["estados"][0]=="ausente"
     np.testing.assert_allclose(a["uv_plano"][1],[.5,.5])
+
+
+def test_sparse_boxes_index_respects_order_start_and_reentry():
+    r = sample()
+    a = r["areas"]["A"]
+    a.update(inicio=1, estado=["detectada", "ausente", "detectada", "detectada"],
+             caixas=np.array([[3, 22, 20, 42, 40], [1, 20, 20, 40, 40],
+                              [1, 60, 20, 80, 40], [4, 25, 20, 45, 40]], float))
+    request = [dict(id="A", quadro=1, clique=[30, 30])]
+    tracks = np.full((8, 5, 2), 30.)
+    tracks[:, 2] = np.nan
+    entry = select_targets(r, request, tracks)[0]
+    assert entry["estados"] == ["ausente", "detectada", "ausente", "recuperada", "ausente"]
+    np.testing.assert_array_equal(entry["pixels"][3], [32, 30])
+    a["caixas"][0, 1] += 2
+    np.testing.assert_array_equal(select_targets(r, request, tracks)[0]["pixels"][3], [33, 30])

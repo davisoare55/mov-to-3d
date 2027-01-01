@@ -88,8 +88,7 @@ class Edges:
             return
         marks = dict(looks)
         shots = np.searchsorted(cuts, np.arange(n), side="right")
-        distance = np.where(shots[:, None] == shots[keys], abs(np.arange(n)[:, None] - keys), n + 1)
-        close = keys[distance.argmin(1)]
+        _, close = S.nearest_frame(n, keys, shots)
         for way in (1, -1):
             for f in range(n)[::way]:
                 g = f - way

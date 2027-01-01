@@ -302,6 +302,19 @@ wheels = [
 ]
 
 [[package]]
+name = "manifold3d"
+version = "4.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0c/be/f2f46848bc490adc1823d843152bcc5a4f0fda78a329f68163cb9df89e53/manifold3d-4.0.0.tar.gz", hash = "sha256:376129bc33ab3dcbde27ab01b123981765014c1a6681f5a1f5975b308a168ecc", size = 413008, upload-time = "2026-12-09T05:31:47.824Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/64/7f40024dbf8c3c32f6931669c9338f9cff3a24c6f53c836d0560e5cef50b/manifold3d-4.0.0-cp312-cp312-macosx_10_14_universal2.whl", hash = "sha256:77ebc2209b6ac01fea81dfbf3b88aa062054e1250b60e7be069af41adaaf8595", size = 2114631, upload-time = "2026-12-09T05:30:34.113Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/fe/8755168904f975271a698d6026463d3c2f635a4c1c03762cf4e2218aa24c/manifold3d-4.0.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:66286df80aab821f62f892c9131529233a540f5532fded78596933cd75cc2918", size = 1010616, upload-time = "2026-12-09T05:30:36.991Z" },
+]
+
+[[package]]
 name = "markupsafe"
 version = "3.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -382,6 +395,59 @@ dependencies = [
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4e/8a/fa5091743e6c40176bd46bf4b5281937c53374ff0eec4a9b2b3c74f71549/mediapipe-1.5.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:bc0e7f2d19f75b8ff87ec6f160d7957e86ad6c03dc798ca1bb71700014605e72", size = 18003293, upload-time = "2026-12-18T17:11:29.627Z" },
+]
+
+[[package]]
+name = "mov-to-3d"
+version = "0.5.0"
+source = { editable = "." }
+dependencies = [
+    { name = "hydra-core", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "mcp", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "mediapipe", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "numpy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "opencv-contrib-python", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-coreml", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-quartz", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-vision", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "sam-2", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "scipy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "torch", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "torchvision", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "hypothesis", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "manifold3d", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "pytest", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "ruff", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "trimesh", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "hydra-core", specifier = ">=1.3.2" },
+    { name = "mcp", specifier = ">=2.4.1,<3" },
+    { name = "mediapipe", specifier = ">=0.10.35" },
+    { name = "numpy", specifier = ">=2.4" },
+    { name = "opencv-contrib-python", specifier = ">=5.0" },
+    { name = "pyobjc-framework-coreml", specifier = ">=12" },
+    { name = "pyobjc-framework-quartz", specifier = ">=12" },
+    { name = "pyobjc-framework-vision", specifier = ">=12" },
+    { name = "sam-2", git = "https://github.com/facebookresearch/sam2.git?rev=2b90b9f5ceec907a1c18123530e92e794ad901a4" },
+    { name = "scipy", specifier = ">=1.17" },
+    { name = "torch", specifier = ">=2.10" },
+    { name = "torchvision", specifier = ">=0.25" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "hypothesis", specifier = ">=6.100" },
+    { name = "manifold3d", specifier = ">=4.0.0" },
+    { name = "pytest", specifier = ">=9" },
+    { name = "ruff", specifier = ">=0.14" },
+    { name = "trimesh", specifier = ">=5.2.6" },
 ]
 
 [[package]]
@@ -831,52 +897,15 @@ wheels = [
 ]
 
 [[package]]
-name = "mov-to-3d"
-version = "0.5.0"
-source = { editable = "." }
+name = "trimesh"
+version = "5.2.6"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "hydra-core", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "mcp", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "mediapipe", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "numpy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "opencv-contrib-python", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-coreml", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-quartz", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-vision", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "sam-2", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "scipy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "torch", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "torchvision", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
 ]
-
-[package.dev-dependencies]
-dev = [
-    { name = "hypothesis", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "pytest", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "ruff", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "hydra-core", specifier = ">=1.3.2" },
-    { name = "mcp", specifier = ">=2.4.1,<3" },
-    { name = "mediapipe", specifier = ">=0.10.35" },
-    { name = "numpy", specifier = ">=2.4" },
-    { name = "opencv-contrib-python", specifier = ">=5.0" },
-    { name = "pyobjc-framework-coreml", specifier = ">=12" },
-    { name = "pyobjc-framework-quartz", specifier = ">=12" },
-    { name = "pyobjc-framework-vision", specifier = ">=12" },
-    { name = "sam-2", git = "https://github.com/facebookresearch/sam2.git?rev=2b90b9f5ceec907a1c18123530e92e794ad901a4" },
-    { name = "scipy", specifier = ">=1.17" },
-    { name = "torch", specifier = ">=2.10" },
-    { name = "torchvision", specifier = ">=0.25" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "hypothesis", specifier = ">=6.100" },
-    { name = "pytest", specifier = ">=9" },
-    { name = "ruff", specifier = ">=0.14" },
+sdist = { url = "https://files.pythonhosted.org/packages/ad/07/38f0827176982a88495595dc043f13a63dc8d235aa01e55117da08270a88/trimesh-5.2.6.tar.gz", hash = "sha256:f2ddfe848cc820a70f33a97223cc927b680a71c12037322dd8b8093f8b699e3f", size = 915074, upload-time = "2026-12-21T21:54:27.834Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4f/08/d04a8366644150f260ff231ee56d944cfdb14fd142590f122e857d5e915d/trimesh-5.2.6-py3-none-any.whl", hash = "sha256:157a7a72b69928e3664e308635e9ab70cd494fa49d6dbaab8882b6d1e65a7ae4", size = 761788, upload-time = "2026-12-21T21:54:25.934Z" },
 ]
 
 [[package]]

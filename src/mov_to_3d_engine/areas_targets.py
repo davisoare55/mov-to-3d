@@ -7,14 +7,23 @@ SIDES = {"esquerda":0, "direita":1}
 VALID = {"medida","marcada","textura","detectada","recuperada"}
 
 
-def _sample(key, a, f, spec, result):
+def _sample(key, a, f, spec, result, box_index=None):
     i = f - a.get("inicio", 0)
     if not 0 <= i < len(a["estado"]):
         return
     kind = a["tipo"]
     side, joint = spec.get("lado"), spec.get("articulacao")
     if kind == "objeto":
-        for frame, x, y, u, v in a["caixas"]:
+        boxes = a["caixas"]
+        if box_index is not None:
+            # Sparse, absolute frame numbers. Preserve first match on duplicates.
+            if key not in box_index:
+                by_frame = {}
+                for box in boxes:
+                    by_frame.setdefault(box[0], (box,))
+                box_index[key] = by_frame
+            boxes = box_index[key].get(f, ())
+        for frame, x, y, u, v in boxes:
             if frame == f:
                 world = a.get("mundo",{})
                 xyz = None
@@ -95,6 +104,7 @@ def select_targets(result, requests, tracks=None, classes=None):
     areas, n = result["areas"], result["quadros"]
     shots = result["mundo"]["tomada"]
     size = np.asarray(result["tamanho"])
+    box_index = {}
     out = []
     for s in requests:
         if not isinstance(s,dict) or set(s)-{"id","tipo","quadro","clique","lado","articulacao","plano","interage_com"}:
@@ -130,10 +140,10 @@ def select_targets(result, requests, tracks=None, classes=None):
                 continue
             if side and kind=="mao" and click is None:
                 interval = [f] if "quadro" in s else range(n)
-                if not any(_sample(key,a,k,s,result) is not None for k in interval):
+                if not any(_sample(key,a,k,s,result,box_index) is not None for k in interval):
                     continue
             if click is not None:
-                sample = _sample(key,a,f,s,result)
+                sample = _sample(key,a,f,s,result,box_index)
                 if sample is None:
                     continue
                 xy = sample[0]
@@ -147,7 +157,7 @@ def select_targets(result, requests, tracks=None, classes=None):
             continue
         key = candidates[0]
         a = areas[key]
-        samples = [_sample(key,a,t,s,result) for t in range(n)]
+        samples = [_sample(key,a,t,s,result,box_index) for t in range(n)]
         verified_manual = (a["tipo"] in ("ponto","superficie") and
                            a.get("recuperacao", {}).get("metodo") == "textura_marcada")
         if click is None and "quadro" not in s:
@@ -179,7 +189,7 @@ def select_targets(result, requests, tracks=None, classes=None):
                     uncertain = True
                     if tracks is not None:
                         def support(k):
-                            full = _sample(key,a,k,{},result)
+                            full = _sample(key,a,k,{},result,box_index)
                             pts = samples[k][0] if full is None else full[0]
                             q = tracks[:,k]
                             keep = ((q>=pts.min(0)-5)&(q<=pts.max(0)+5)).all(1)
@@ -188,7 +198,7 @@ def select_targets(result, requests, tracks=None, classes=None):
                             for rival,other in areas.items():
                                 if rival==key or other["tipo"]!=a["tipo"]:
                                     continue
-                                alt = _sample(rival,other,k,{},result)
+                                alt = _sample(rival,other,k,{},result,box_index)
                                 if alt is not None:
                                     lo,hi = alt[0].min(0),alt[0].max(0)
                                     keep &= ~((q>=lo)&(q<=hi)).all(1)

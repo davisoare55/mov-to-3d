@@ -329,3 +329,21 @@ def test_a_person_can_do_the_whole_path_on_the_screen(window, monkeypatch, tmp_p
     run = subprocess.run(["node", str(Path(__file__).with_name("studio_flow.cjs")), f"http://127.0.0.1:{app.port}/?k={key}", str(drop),
                           str(tmp_path / "screens"), "--no-gaussians"], capture_output=True, text=True, timeout=240)
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-2000:]
+
+
+def test_preview_timebase(tmp_path):
+    path = result(tmp_path)
+    data = json.loads(path.read_text())
+    times = [4., 4.026, 4.075, 4.090, 4.118, 4.19]
+    data["tempo"] = {"segundos": times}
+    path.write_text(json.dumps(data))
+    assert View(path).index["times"] == times
+
+
+def test_preview_clock():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Needs Node for the preview clock")
+    subprocess.run([node, str(Path(__file__).with_name("preview_clock.cjs"))], check=True, timeout=15)

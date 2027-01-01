@@ -50,6 +50,16 @@ def body_unseen(data, found):
         h, w = map(int, d["shape"])
         at = list(d["frames"]).index(f)
         return [np.unpackbits(m)[:h*w].reshape(h, w) > 0 for r, m in zip(d["obj"], d["obj_masks"]) if int(r[0]) == at and r[2] >= .5]
+    # Reject an intermittent skeleton between detector frames only when all
+    # head detections belong to an animal and there is no detected person.
+    frames = set(map(int, found["person"]["frames"]))
+    if len(frames) >= 2 and not len(found["person"]["obj"]) and all(
+        masks("head", f) and all(any(
+            a.shape == h.shape and (h & a).sum() >= .8 * h.sum()
+            for name in ("dog", "cat", "bird", "horse", "camel", "goat")
+            for a in masks(name, f)) for h in masks("head", f)) for f in frames
+    ):
+        return True
     size, looked = np.asarray(data["size"], float), 0
     for f in map(int, found["person"]["frames"]):
         near = slice(max(0, f-3), f+4)          # o esqueleto pisca: vale o melhor quadro em volta da busca
@@ -61,8 +71,15 @@ def body_unseen(data, found):
             continue
         looked += 1
         inside = lambda m, js: sum(bool(ok[j] and m[int(p[j, 1]*m.shape[0]), int(p[j, 0]*m.shape[1])]) for j in js)
-        if any(inside(m, range(11)) >= 3 for m in masks("head", f)):
-            return False
+        # An animal's head cannot corroborate a human skeleton. Keep independent
+        # human heads and the separate torso test below, including riders.
+        animals = [mask for name in ("dog", "cat", "bird", "horse", "camel", "goat")
+                   for mask in masks(name, f)]
+        for head in masks("head", f):
+            if inside(head, range(11)) >= 3 and not any(
+                a.shape == head.shape and (a & head).sum() >= .8 * head.sum() for a in animals
+            ):
+                return False
         limbs = [m for x in ("arm", "hand", "foot") for m in masks(x, f)]
         for m in masks("person", f):
             rest = m & ~np.any(limbs, axis=0) if limbs else m
@@ -156,6 +173,9 @@ def partial_parts(result, pairs):
                             z = hand["centro"][i][2]
                 sheet = partial_sheet(m,result["tamanho"],result["focal_px"],z,
                                       np.asarray(result["tamanho"])*.5)
+            if sheet and "hand" in raw["nome"]:
+                from areas_oblique import contours
+                sheet["visivel_2d"] = contours(m.astype(np.uint8), epsilon=1.)
             frames.append(sheet)
         if any(frames):
             area["malha_parcial"] = frames
@@ -180,7 +200,7 @@ def partial_scales(data):
         for j,state in enumerate(a.get("estado") or []):
             i=j+(a.get("inicio") or 0)
             scales.append(1.)
-            if state not in ("detectada","medida","textura","recuperada"):
+            if state not in ("detectada","medida","textura","recuperada") or (j<len(a.get("ajustada") or []) and a["ajustada"][j]):
                 continue
             arm=a.get("nome")=="arm"
             surface=(a.get("malha_parcial") or [])[j] if arm and a.get("malha_parcial") else None
@@ -294,7 +314,7 @@ def steady_ground(background, dense, world, cuts, notes):
     return merge(background, links[np.isfinite(links[..., 0]).any(1)])
 
 
-def second_look(camera, background, dense, world, lens, known, cache, read, log=print):
+def second_look(camera, background, dense, world, lens, known, cache, read, log=print, kit=None):
     """Quando a câmera comum não fecha o trecho, relê o fundo de outro jeito. Só vale se fechar mais quadros."""
     held = lambda states: sum(x == "medida" for x in states)
     n = int(background["n"])
@@ -306,7 +326,7 @@ def second_look(camera, background, dense, world, lens, known, cache, read, log=
         from areas_target import without, exclude_arms
         linked=without(dict(background,tracks=links,cls=np.zeros(len(links),int)),dense[0],[])
         links=exclude_arms(linked)["tracks"]
-    found = rescue(read, background, links, world, lens, known, cache, log)
+    found = rescue(read, background, links, world, lens, known, cache, log, kit=kit)
     if not found:
         return None
     new = back_camera(found, lens, None)
@@ -348,7 +368,7 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             from areas_target import without
             background = without(background, dense[0], notes)
             background = steady_ground(background, dense, world, lens.cuts, notes)
-        found = (scene or {}).get("fundo")
+        found, firm = (scene or {}).get("fundo"), None
         right = focal_once(background, lens, depth, cache, log, data.get("lente_arquivo")) if source == "imagem" else None
         if right:
             log(f"Lente corrigida pela prova: {lens.f:.0f} para {right:.0f} px")
@@ -366,7 +386,17 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
                 log("Câmera simples: ajuste inicial reaproveitado")
             else:
                 c = camera_once(background, lens, depth, cache, log, (scene or {}).get("camera"))
-            found = second_look(c, background, dense, world, lens, source == "informada", cache, read, log)
+            from areas_anchor import anchor
+            kit = {}
+            firm = anchor(c, background, dense, world, lens, depth, read, kit, cache, log)
+            if firm:
+                c, background = firm
+            else:
+                found = second_look(c, background, dense, world, lens, source == "informada", cache, read, log, kit)
+            if "crowd" in kit:
+                from areas_seat import pack
+                world["recorte"] = pack(kit["crowd"])
+            kit.clear()
             if found:
                 return solve(data, areas, scene=dict(focal=found["focal"], vez=2, fundo=found), **given)
         better = S.hidden_focal(c, lens) if source != "informada" else None
@@ -374,14 +404,19 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             # A foto não disse a distância focal certa, mas o passeio da câmera disse: refaz tudo com ela.
             log(f"Lente corrigida pela cena: {lens.f:.0f} para {better:.0f} px")
             return solve(data, areas, scene=dict(focal=better, vez=(scene or {}).get("vez", 0) + 1,
-                                                 camera=None if found else S.relens(c, better / lens.f, lens.cuts)), **given)
+                                                 camera=None if found or firm else S.relens(c, better / lens.f, lens.cuts)), **given)
         if c and dense and "t" in c:
             from areas_target import still
             more = still(dense[0], lens, c, log)
-            again = S.reinforce(background, lens, depth, c, more) if len(more) else None
+            again = S.reinforce(background, lens, depth, c, more) if len(more) and not firm else None
             if again:
                 c, background = again
         if c:
+            from areas_joint_view import when_supported
+            c = when_supported(c,background,lens,options,world,auto,log)
+            if auto and sys.platform == "darwin" and getattr(read,"marker_source",None):
+                from areas_markers import refine as check_plates
+                c=check_plates(c,background,lens,options,read.marker_source,log)
             out["Camera"] = c
             for take in c.get("tomadas", []):
                 if take.get("ressalva"):
@@ -475,16 +510,29 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
         object_tracks = {key: raw.get("trilhas") for (key, _), raw in zip(plan, raw_rows)}
         for key, row in sorted(plan, key=lambda p: p[1]["nome"] in HANDS):      # a mão usa o objeto que ela segura
             fixed = None
-            if options.solids and row["nome"] not in options.flexible and (modes or {}).get(key,"auto")=="auto":
+            from areas_interaction import mixed, CORD, PAGE, ROD
+            if (options.solids and row["nome"] not in options.flexible and (modes or {}).get(key,"auto")=="auto"
+                    and not mixed(row) and row["nome"] not in CORD | PAGE | ROD):
                 fixed = static_target(originals[key], row, out.get("Camera"), lens)
             out[key] = fixed or solve_target(row, lens, depth, faces, out.get("Camera"), done,
                                     solids=options.solids, deformable=options.deformable,
                                     force_deformable=row["nome"] in options.flexible, recovery=options.recovery)
             if "recuperacao" in row:
                 out[key]["recuperacao"] = row["recuperacao"]
-            check = None if fixed else firm(out[key], lens, row, log)      # antes das mãos: elas usam a distância do objeto que seguram
+            if row["nome"] in PAGE | {"book"} and "m" in originals[key]:
+                from areas_interaction import planar_sections
+                out[key]["planos_observados"]=planar_sections(originals[key]["m"],originals[key]["escala"],lens.cuts)
+            if "fases" in row:
+                out[key]["fases_movimento"]=row["fases"]
+            check = None if fixed or out[key].get("eixo_estimado") else firm(out[key], lens, row, log)      # antes das mãos: elas usam a distância do objeto que seguram
             if check:
                 firmed[key] = check
+            if options.solids and not fixed and options.recovery != "off" and row["nome"] not in HANDS | CORD | PAGE | {"person","head","face"}:
+                from areas_interaction import protect_occlusion
+                protect_occlusion(out[key],row,[r["m"] for name,r in originals.items() if name!=key and "m" in r],lens,float(data["fps"]))
+                from areas_continuity import stabilize_rigid, fit_visible_axis
+                stabilize_rigid(out[key],row,lens)
+                fit_visible_axis(out[key],row,lens)
             done.append((row, out[key]))
         if "Rosto" in out and "faces_extra" not in data:
             from areas_target import follow_head
@@ -592,6 +640,19 @@ def solve(data, areas=("camera", "rosto", "maos"), focal=None, surfaces=(), poin
             if anchors:
                 area["ancoras_locais"] = anchors
         partial_parts(result, ((key,raw) for (key,_),raw in zip(plan,raw_rows)))
+        if sys.platform == "darwin" and auto and options.recovery != "off":
+            grouped = {k:r for (k,_),r in zip(plan,raw_rows)
+                       if r.get("classificacao_conjunta") and (modes or {}).get(k,"auto") == "auto"}
+            if grouped:
+                from areas_outline3d import BAD, depth_keys
+                try:
+                    keys = depth_keys(result, distance_depth, grouped)
+                    for name in grouped:
+                        out[name]["classificacao_conjunta"] = True
+                        if name in keys:
+                            out[name]["medidas_profundidade"] = keys[name]
+                except BAD as exc:
+                    notes.append("Profundidade dos recortes indisponível · "+type(exc).__name__)
     return result
 
 
@@ -621,6 +682,12 @@ def save(result, path, *, solids=True, cache=None, video=None):
             from areas_static import recover_entry, refine_anchor_views
             recover_entry(payload,cache)
             refine_anchor_views(payload,cache)
+    if cache:
+        from areas_unite import off_feet
+        off_feet(payload, cache)
+    if solids and cache and video:
+        import areas_grip
+        hand_jobs=areas_grip.together(payload,cache,video)
     if any(a.get("malha_parcial") for a in payload["areas"].values()):
         partial_scales(payload)
         from areas_skin import attach
@@ -628,12 +695,99 @@ def save(result, path, *, solids=True, cache=None, video=None):
         attach(payload, MODELS / "sam3d-body-6bit" / "model.safetensors")
         import areas_handstable
         areas_handstable.stabilize(payload)
+    if solids and payload.get("mundo"):
+        from areas_recheck import retain
+        from areas_recheck import refine_resting_cans
+        refine_resting_cans(payload,cache)
+        from areas_rest import refine_resting_solids
+        refine_resting_solids(payload,cache)
+        if cache:
+            from areas_still import refine_still
+            from areas_held import refine_held
+            mesh = path.with_suffix(".mhr.npz")
+            for step in (refine_still, refine_held):
+                try:
+                    step(payload, cache, mesh)
+                except (ValueError, IndexError, KeyError, TypeError, OSError, np.linalg.LinAlgError) as exc:
+                    payload.setdefault("avisos", []).append("Objeto no lugar indisponível · "+type(exc).__name__)
+        retain(payload)
+        if video and cache and payload.get("opcoes",{}).get("recuperacao") != "off":
+            import areas_support_flow
+            try:
+                areas_support_flow.refine_support(payload, video)
+            except (ValueError, IndexError, KeyError, TypeError, OSError, np.linalg.LinAlgError, areas_support_flow.cv.error) as exc:
+                payload.setdefault("avisos", []).append("Apoio local indisponível · "+type(exc).__name__)
+    if payload.get("opcoes",{}).get("recuperacao") != "off":
+        from areas_interaction import reconnect_scene
+        reconnect_scene(payload)
+        if solids and cache:
+            from areas_continuity import refine_memory
+            refine_memory(payload,cache)
+    if solids and cache and video and sys.platform == "darwin" and payload.get("opcoes", {}).get("recuperacao") != "off":
+        from areas_cuboid import refine
+        refine(payload, cache, video)
+        if any(a.get("classificacao_conjunta") for a in payload["areas"].values()):
+            from areas_outline3d import apply as fit_shared_shape
+            improved = fit_shared_shape(payload, cache, video)
+            if improved:
+                payload["formas_por_contorno"] = improved
+        from areas_tabletop import apply as scale_on_surface
+        scale_on_surface(payload)
+    if cache and sys.platform == "darwin" and payload.get("opcoes",{}).get("automatico"):
+        if solids:
+            from areas_hidden import apply as continue_hidden
+            hidden=continue_hidden(payload)
+            if hidden:
+                payload["previsao_3d"]=hidden
+        if video:
+            import areas_organic_flow
+            try:
+                areas_organic_flow.apply(payload,cache,video)
+            except areas_organic_flow.ERRORS as exc:
+                payload.setdefault("avisos", []).append("Fluxo orgânico adicional indisponível · "+type(exc).__name__)
+        import areas_visible
+        try:
+            detail = areas_visible.preserve(payload, cache)
+            if detail and (detail["incorporadas"] or detail["quadros_oclusao"] or detail["limite"]):
+                payload["cobertura_2d"] = detail
+        except (ValueError, IndexError, KeyError, TypeError, OSError, OverflowError, areas_visible.cv2.error) as exc:
+            payload.setdefault("avisos", []).append("Cobertura adicional indisponível · "+type(exc).__name__)
+    if solids and sys.platform == "darwin" and payload.get("opcoes",{}).get("recuperacao") != "off":
+        from areas_continuity import stabilize_rods, recover_supported_rods
+        stabilize_rods(payload)
+        recover_supported_rods(payload,cache)
+        if cache and video and payload.get("opcoes",{}).get("apoios",True):
+            areas_grip.finish_rods(payload,hand_jobs)
+    if sys.platform == "darwin" and video and payload.get("opcoes"):
+        from areas_panels import attach as attach_panels
+        attach_panels(payload,video,cache)
     for area in payload["areas"].values():
         if "estado" in area and area.get("tipo") not in (None, "cenario"):
             area["validacao"] = audit(area)
     tmp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
     os.replace(tmp, path)
     return payload
+
+
+def confirm_round(items, explicit, n, cuts, detect):
+    """Retry sparse round proposals once. Preserve the original two-hit rule."""
+    if n < 6 or any(0 < c < n for c in cuts):
+        return items
+    names = []
+    for name, d in items:
+        if name in ("ball", "can") and name not in explicit and 2 <= len(d["frames"]) <= 5:
+            if len({int(r[0]) for r in d["obj"] if r[2] >= .75}) == 1:
+                names.append(name)
+    if not names:
+        return items
+    count = min(n, max(5, 2 * max(len(d["frames"]) for name, d in items if name in names) - 1))
+    frames = [round(i * (n - 1) / (count-1)) for i in range(count)]
+    try:
+        extra = dict(detect(names, frames))
+    except (RuntimeError, OSError, ValueError) as exc:
+        print("Revisão de formas redondas indisponível:", type(exc).__name__)
+        return items
+    return [(name, extra.get(name, d) if name in names else d) for name, d in items]
 
 
 def summary(result):
@@ -695,7 +849,11 @@ def main(argv=None):
     p.add_argument("--refinar-distancias",action="store_true",help="Mais amostras de profundidade para aparições curtas")
     p.add_argument("--movimento", action="append",default=[],help="ID=auto|fixo|movel, repetível")
     p.add_argument("--chao", default="auto", help="auto, nao ou o nome de uma superfície marcada, ex. Superficie_1")
+    p.add_argument("--camera-extra",action="append",default=[])
+    p.add_argument("--somente-cenario",action="store_true")
     a = p.parse_args(argv)
+    if a.camera_extra and ("camera" not in a.areas or a.sem_mapas):
+        p.error("Multicâmera requer câmera e mapas ativos")
     discover = a.automatico or a.perfil != "auto"
     names, explicit, forced = labels(a.nomes, a.perfil, discover, a.flexivel)
     options = Options(not a.sem_solidos, not a.sem_deformaveis, forced, a.recuperacao,
@@ -725,8 +883,14 @@ def main(argv=None):
             print(f"STUDIO_STAGE={number}", flush=True)
     from areas_progress import report
     stage(1)
+    ahead = None
+    if names:
+        from areas_ahead import Ahead, roomy
+        from areas_target import PEOPLE
+        if roomy():
+            ahead = Ahead(a.video, [*names, *PEOPLE], a.cache, map_views=options.maps and "camera" in a.areas)
     data = read_once(a.video, a.inicio, a.quadros, a.qualidade, a.mascaras, a.cache, people=a.pessoas,
-                     body=discover or "corpo" in a.areas, defer_keys=True, retain_keys=bool(names or {"camera","profundidade"} & set(a.areas)))
+                     body=discover or "corpo" in a.areas, defer_keys=True, ahead=ahead, retain_keys=bool(names or {"camera","profundidade"} & set(a.areas)))
     a.focal = focal_pixels(data["size"], a.focal, a.focal_mm)
     control=None
     if a.ciclo!="nao":
@@ -760,16 +924,37 @@ def main(argv=None):
         from areas_target import look_at, PEOPLE
         # Quem se mexe não pode firmar a câmera: gente é procurada junto, sem virar área.
         asked = set(names)
+        if ahead is not None:
+            report("Identificação|Detection")
+            ahead.settle(cuts)
         world = world_once(data, a.video, cuts, [*names, *(PEOPLE if names else ())], cache=a.cache, look_frames=look_at(int(data["n"]), cuts) if names else None, map_views=options.maps and "camera" in a.areas)
         world["gente"] = [(x, d) for x, d in world["names"] if x in PEOPLE]
         world["names"] = [(x, d) for x, d in world["names"] if x in asked]
         world["compartilhar"] = options.share and bool(names)
         if discover:
             # Evitar rastrear ruído de uma única busca e duplicar braço/pessoa.
-            def reliable(d):
-                hits = {int(r[0]) for r in d["obj"] if r[2] >= .75}
-                return len(hits) >= min(2,len(d["frames"]))
-            found = [(x,d) for x,d in world["names"] if x in explicit or reliable(d)]
+            from areas_interaction import proposals, thin_seed
+            if sys.platform == "darwin" and options.solids:
+                world["names"] = confirm_round(
+                    world["names"], explicit, int(data["n"]), cuts,
+                    lambda labels, frames: world_once(data, a.video, cuts, labels, depth=False, cache=a.cache, look_frames=frames)["names"],
+                )
+            found = proposals(world["names"], explicit)
+            if sys.platform == "darwin" and a.perfil == "auto":
+                from areas_visual_set import review
+                found = review(
+                    found, world["gente"], explicit, cuts,
+                    lambda queries: world_once(
+                        data, a.video, cuts, queries, depth=False, cache=a.cache,
+                        look_frames=look_at(int(data["n"]), cuts),
+                    )["names"] if options.solids and options.deformable else (),
+                )
+            if options.solids and a.perfil=="auto":
+                thin_seed(world["names"],found)
+            if any(x in ("hand", "left hand", "right hand") for x,_ in found) and "maos" not in a.areas:
+                # A mão que segura o objeto não depende de haver tronco em quadro.
+                if any(np.isfinite(p[:,0,0]).sum() >= 3 for p in data.get("hands", ())):
+                    a.areas = [*a.areas,"maos"]
             unseen = body_unseen(data, [*world["names"], *world["gente"]])
             if unseen:
                 print("Automático: esqueleto descartado, a imagem não mostra cabeça nem tronco")
@@ -803,6 +988,7 @@ def main(argv=None):
     ground = None if a.chao == "nao" else (None if a.chao == "auto" else a.chao, look if world else None, plumb)
     fine = world_once(data,a.video,cuts,cache=a.cache,depth_samples=32) if a.refinar_distancias and deep else None
     dense = None
+    actor_verification = None
     if world and world["names"]:
         from areas_target import prepare
         report("Segmentação e trajetórias|Segmentation and trajectories")
@@ -811,9 +997,41 @@ def main(argv=None):
                         way=(data["tracks"], data["cls"], data["size"]), alone=a.pessoas == 1, recovery=options.recovery)
         if dense[3] is not None:        # o corpo sem as leituras de outra pessoa
             data["body"], data["body_world"], data["body_score"] = (x.astype(np.float32) for x in dense[3])
+        if (sys.platform == "darwin" and discover and options.share and options.recovery != "off"
+                and options.deformable and a.perfil == "auto" and a.pessoas == 1 and "corpo" in a.areas
+                and not a.alvo and not boxes and not points and not modes):
+            from areas_actor_mask import improve
+            import cv2 as actor_cv
+            try:
+                revised=improve(a.video,data,world["gente"],world.get("recorte"),
+                                dense[0],cuts,a.cache or areas_host.cache())
+                if revised is not None:
+                    (data["body"],data["body_world"],data["body_score"]),actor_verification=revised
+                    if actor_verification.get("extremos_por_fluxo"):
+                        # A texture correspondence supplies pixels, never a world-space landmark.
+                        image_only=np.zeros_like(data["body_score"],dtype=bool)
+                        for i,j in actor_verification["extremos_por_fluxo"]:
+                            image_only[i,j]=True
+                        data["body_image_only"]=image_only
+                    print(f"Corpo verificado na máscara: {len(actor_verification['recortes_confirmados'])} novas leituras, "
+                          f"{len(actor_verification['conflitos'])} conflitos isolados")
+            except (TypeError,ValueError,RuntimeError,OverflowError,ImportError,IndexError,KeyError,OSError,actor_cv.error) as exc:
+                print("Conferência independente da pessoa indisponível",type(exc).__name__)
     def read():
         from areas_sensor import load_frames
         return load_frames(a.video, int(data["first"]), int(data["n"]), 1280)[:2]
+    if discover and options.share and "camera" in a.areas:
+        read.marker_source=(a.video,int(data["first"]))
+        from areas_interaction import prior_path, filter_background
+        from areas_sensor import load_part
+        try:
+            prior=prior_path(a.cache or areas_host.cache(),a.video,data["first"],data["n"])
+            if prior.is_file():
+                entry=load_part(prior)
+                if entry and "grid" in entry:
+                    data=filter_background(data,entry["grid"],cuts)
+        except (ValueError,OSError,KeyError,TypeError,IndexError) as exc:
+            print("Apoio regional 4D indisponível",type(exc).__name__)
     stage(3)
     report("Câmera, lente e movimentos|Camera, lens and motion")
     result = solve(data, a.areas, a.focal, boxes, points, world, ground=ground, modes=modes, fine=fine, control=control, cuts=cuts, auto=a.ciclo=="auto", cache=a.cache or areas_host.cache(), dense=dense, read=read, options=options, reference=reference, preliminary=preliminary)
@@ -822,9 +1040,11 @@ def main(argv=None):
                             recuperacao=options.recovery, apoios=options.share, focal_mm=a.focal_mm)
     if discover and "Corpo" in result["areas"]:
         from areas_mesh import capture_body
+        if actor_verification is not None:
+            result["areas"]["Corpo"]["identidade_visual"]=actor_verification
         try:
             report("Reconstrução corporal|Body reconstruction")
-            capture_body(result,a.video,a.saida,a.cache or areas_host.cache(), data, world.get("gente") if world else None)
+            capture_body(result,a.video,a.saida,a.cache or areas_host.cache(), data, world.get("gente") if world else None, world.get("recorte") if world else None)
         except Exception as e:
             result["avisos"].append(f"Malha 3D indisponível: {e}")
             print(result["avisos"][-1])
@@ -845,6 +1065,9 @@ def main(argv=None):
             target_states(result,result["alvos"])
     from areas_align import camera_distance
     camera_distance(result)
+    if a.camera_extra:
+        from areas_multicam import integrate
+        integrate(result, a, a.cache or areas_host.cache(), report)
     stage(4)
     report("Geometria e gravação|Geometry and saving")
     payload = save(result, a.saida, video=a.video, solids=options.solids, cache=a.cache or areas_host.cache())

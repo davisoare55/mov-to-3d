@@ -37,3 +37,33 @@ def test_recorte_na_resolucao_do_video(tmp_path):
     assert x < 400 and y < 200 and x + g.shape[1] > 520 and y + g.shape[0] > 300
     assert fine["m"][1].sum() == pytest.approx(4 * m[1].sum(), rel=.02)
     assert sharp(path, 1, [m], 1.) is None
+
+
+def test_hand_association_preserves_gap_and_order():
+    from areas_sensor import _hand_tracks
+    def hand(x):
+        return dict(p=np.full((21, 2), x), world=np.full((21, 3), x), score=.8, size=10)
+    rows = [[] for _ in range(31)]
+    for i in (0, 1, 2, 14, 15, 16, 29, 30):
+        rows[i] = [hand(2), hand(30)]
+    p, w, s = _hand_tracks(rows)
+    assert p.shape == (2, 31, 21, 2)
+    assert np.isnan(p[:, 29:]).all()
+    assert np.array_equal(w[:, 14, 0, 0], [2, 30])
+    assert (s[:, 14] > 0).all() and not s[:, 3:14].any()
+    assert _hand_tracks([[], []])[0].shape == (0, 2, 21, 2)
+
+
+def test_mac_reads_each_crop_once_even_when_hand_is_lost(monkeypatch):
+    import areas_hand as h
+    calls, reads = [], []
+    class Frames:
+        def __getitem__(self, i):
+            reads.append(i)
+            return np.zeros((64, 64, 3), np.uint8)
+    monkeypatch.setattr(h, "apple", lambda: lambda image: calls.append(1) or [])
+    m = np.zeros((3, 64, 64), bool)
+    m[1, 8:56, 8:56] = True
+    result = h.read_mac(Frames(), m)
+    assert reads == [1] and len(calls) == 30
+    assert not len(result["af"])

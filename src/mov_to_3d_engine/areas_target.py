@@ -9,6 +9,7 @@ Sem recorte não há alvo: o quadro fica ausente.
 from pathlib import Path
 
 import cv2
+from areas_masks import bounds
 import numpy as np
 
 import areas_host
@@ -24,11 +25,19 @@ PAIRS = {"hand", "foot", "eye", "ear", "arm"}
 
 
 def look_at(n, cuts=()):
-    """Quadros onde procurar os nomes: um por segundo e os dois lados de cada corte."""
-    out = set(np.unique(np.linspace(0, n - 1, max(2, round((n - 1) / SECOND) + 1)).round().astype(int)).tolist())
-    for c in cuts:
-        out |= {max(0, c - 1), min(n - 1, c)}
-    return sorted(out)
+    """Procure nomes nos dois lados do corte e reinicie a cadência em cada tomada."""
+    if n <= 0:
+        return []
+    boundaries = sorted({int(c) for c in cuts if 0 < c < n})
+    if not boundaries:
+        # Preserve the original sampling and caches for an uninterrupted clip.
+        return np.unique(np.linspace(0, n - 1, max(2, round((n - 1) / SECOND) + 1)).round().astype(int)).tolist()
+    frames = []
+    for start, stop in zip([0, *boundaries], [*boundaries, n]):
+        frames.extend(range(start, stop, SECOND))
+        if frames[-1] != stop - 1:
+            frames.append(stop - 1)
+    return frames
 
 
 def unpack(d, size):
@@ -48,7 +57,7 @@ def unpack(d, size):
 def salience(frame, mask, score):
     """Quanto o achado parece ser o assunto da filmagem: nítido, central, claro e grande."""
     h, w = mask.shape
-    x, y, a, b = cv2.boundingRect(mask.astype(np.uint8))
+    x, y, a, b = bounds(mask)
     gray = cv2.cvtColor(frame[y:y+b, x:x+a], cv2.COLOR_BGR2GRAY)
     m = mask[y:y+b, x:x+a]
     sharp = np.sqrt(np.mean(cv2.Laplacian(gray, cv2.CV_32F)[m]**2))
@@ -57,7 +66,7 @@ def salience(frame, mask, score):
 
 
 def thumb(frame, mask):
-    x, y, a, b = cv2.boundingRect(mask.astype(np.uint8))
+    x, y, a, b = bounds(mask)
     m = mask[y:y+b, x:x+a].astype(np.uint8)
     hist = cv2.calcHist([cv2.cvtColor(frame[y:y+b, x:x+a], cv2.COLOR_BGR2LAB)], [1, 2, 0], m, [12, 12, 4], [90, 166, 90, 166, 0, 256])
     return cv2.GaussianBlur(hist / max(hist.sum(), 1), (3, 3), 0)
@@ -91,7 +100,7 @@ def strongest_seeds(rows, cuts):
             yield row
 
 
-def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm=None, way=None, steady=False, inside=None):
+def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm=None, way=None, steady=False, inside=None, *, detail=False):
     """Segue um alvo do quadro da semente às duas pontas. Cada achado do caminho corrige ou confirma.
 
     way: caminho da câmera (areas_way). O que aparece longe demais ou de outro tamanho é outra coisa.
@@ -108,7 +117,7 @@ def pursue(model, frames, found, seed, taken=(), cuts=(), tick=lambda: None, arm
     trace = Trace(way, frames) if way is not None and steady else None
     n, (f0, m0) = len(frames), seed
     lo, hi = shot_bounds(f0, n, cuts)
-    window = D.Window(frames, {f0: m0})
+    window = D.Window(frames, {f0: m0}, detail=detail)
     masks, checks, anchors = {f0: m0}, {}, {f0}
     looks = [thumb(frames[f0], m0)]
     free = lambda f: [m for m, _ in found.get(f, ()) if not any(f in t and D.iou(m, t[f]) > .5 for t in taken)]
@@ -393,15 +402,14 @@ def on_face(m, p):
     """O rosto lido no corpo cai dentro deste recorte?"""
     if not np.isfinite(p).all():
         return False
-    y, x = np.nonzero(m)
-    lo, hi = np.array([x.min(), y.min()]), np.array([x.max(), y.max()])
-    return bool((abs(p - (lo + hi) / 2) < .65 * (hi - lo + 1)).all())
+    x,y,w,h = bounds(m)
+    return bool(w and h and (abs(p - np.array([x+(w-1)/2,y+(h-1)/2])) < .65*np.array([w,h])).all())
 
 
 def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, prefer=None, guides=(), way=None, main=None, pixels=None):
     """Alvos de cada nome. Devolve [dict(nome, m=(quadros, lado, lado) em bits, tem, conferencia)] e notas."""
     import areas_way
-    from areas_sensor import MODELS, digest, load_part, save_part
+    from areas_sensor import MODELS, digest, digest_stream, load_part, save_part
     cuts = sorted({int(c) for c in cuts if 0 < c < len(frames)})
     size = frames[0].shape[1::-1]
     out, notes, model = [], [], None
@@ -410,7 +418,7 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
     code = Path(__file__).read_text().split("\n# --- pose")[0] + Path(D.__file__).read_text() + Path(areas_way.__file__).read_text()
     from areas_card import SCREENS
     from areas_round import SHAPES as ROUND
-    pixels = pixels or digest(*frames)
+    pixels = pixels or digest_stream(frames)
     order = [x for x, _ in names]
     from areas_progress import measured, report
     ordered=sorted(names, key=lambda x: (x[0] not in SCREENS, x[0] in HANDS))
@@ -450,19 +458,23 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
             if tracks:
                 rows = []
             limit = 2 if name in PAIRS else 1 if alone else many
+            if name == "train car":
+                # Count separate high-confidence instances, without a predetermined consist length.
+                limit = min(12, max([many] + [sum(s >= .6 for _, s in group) for group in found.values()]))
             # O limite é de alvos simultâneos. Após um corte o detector começa outra identidade.
             first, counts = {}, {}
             while rows:
                 value, f, i = rows[0]
                 shot = int(np.searchsorted(cuts, f, side="right"))
                 if (counts.get(shot, 0) >= limit or
-                        value < (.25 if name in PAIRS else .5) * first.setdefault(shot, value)):
+                        value < (.25 if name in PAIRS or name == "train car" else .5) * first.setdefault(shot, value)):
                     rows = [r for r in rows[1:] if np.searchsorted(cuts, r[1], side="right") != shot]
                     continue
                 counts[shot] = counts.get(shot, 0) + 1
                 model = model or D.predictor(MODELS)
                 model.max_cond_frames_in_attn = -1      # uma conferência por segundo, todas limpas: com poucas a borda se perde
-                masks, checks, _ = pursue(model, frames, found, (f, found[f][i][0]), [t[0] for t in tracks], cuts, tick, way=way, steady=name in HEADS | {"person"})
+                masks, checks, _ = pursue(model, frames, found, (f, found[f][i][0]), [t[0] for t in tracks], cuts, tick, way=way, steady=name in HEADS | {"person"},
+                                          detail=name not in HEADS | PAIRS | set(HANDS) | {"person"})
                 if name in ROUND:
                     restore_entry(model, frames, masks, checks, cuts, tick)
                 raw, masks = dict(masks), tidy(masks, len(frames))
@@ -503,7 +515,7 @@ def track(frames, names, cache, many=3, cuts=(), log=print, tick=lambda: None, p
 
 
 # --- pose ---
-def trails(grays, m, scale, cuts=()):
+def trails(grays, m, scale, cuts=(), *, filament=False):
     """Pontos que nascem e vivem dentro do recorte. Devolve (P,T,2) em pixels do original e o quadro do plantio."""
     n, (h, w) = len(grays), grays[0].shape
     lk = dict(winSize=(17, 17), maxLevel=3, criteria=(3, 20, .03))
@@ -520,7 +532,7 @@ def trails(grays, m, scale, cuts=()):
             continue
         # Include one pixel around the mask to keep image-border erosion identical.
         left, top = max(0, x-1), max(0, y-1)
-        small = cv2.erode(mask[top:y+b+1, left:x+a+1], None)
+        small = mask[top:y+b+1, left:x+a+1] if filament else cv2.erode(mask[top:y+b+1, left:x+a+1], None)
         small = small[y-top:y-top+b, x-left:x-left+a]
         if last is not None and len(live):
             # Conta só no pedaço que contém o alvo nos dois quadros.
@@ -534,7 +546,7 @@ def trails(grays, m, scale, cuts=()):
             q, r = q[:, 0], r[:, 0]
             good = (ok.ravel() > 0) & (back.ravel() > 0) & (np.linalg.norm(r - p, axis=1) < .8)
             q = q + np.float32([u0, v0])
-            i = np.clip(np.nan_to_num(q), 0, [w - 1, h - 1]).astype(int)
+            i = np.clip(np.nan_to_num(np.rint(q) if filament else q), 0, [w - 1, h - 1]).astype(int)
             u, v = i[:, 0]-x, i[:, 1]-y
             inside = (u >= 0) & (v >= 0) & (u < a) & (v < b)
             inside[inside] = small[v[inside], u[inside]] > 0
@@ -543,24 +555,46 @@ def trails(grays, m, scale, cuts=()):
         last = (x, y, x + a, y + b)
         if f % PLANT == 0 or len(live) < 25:
             area = small.copy()
-            gap = max(3., np.sqrt(small.sum() / (1.6 * POINTS)))
+            budget=2*POINTS if filament else POINTS
+            gap = max(2. if filament else 3., np.sqrt(small.sum() / (1.6 * budget)))
             for p in live.astype(int):
                 cv2.circle(area, (int(p[0])-x, int(p[1])-y), int(gap), 0, -1)
-            want = POINTS - len(live)
+            want = budget - len(live)
             if want > 0 and area.any():
                 cut = np.s_[y:y+b, x:x+a]
                 new = cv2.goodFeaturesToTrack(grays[f][cut], want, .004, gap, mask=area, blockSize=5)
+                if filament:
+                    # Sparse textured corners leave long smooth spans without support.
+                    # Only retain new samples that survive the same forward/backward test.
+                    picks=[] if new is None else list(new[:,0])
+                    for q0 in picks:
+                        cv2.circle(area,tuple(q0.astype(int)),int(gap),0,-1)
+                    yy,xx=np.nonzero(area)
+                    for k in range(0,len(xx),max(1,len(xx)//(4*want))):
+                        if len(picks)>=want:break
+                        if area[yy[k],xx[k]]:
+                            picks.append([xx[k],yy[k]])
+                            cv2.circle(area,(int(xx[k]),int(yy[k])),int(gap),0,-1)
+                    new=np.array(picks,np.float32).reshape(-1,1,2)
                 if new is not None:
                     new = new[:, 0] + np.float32([x, y])
                     ids = np.r_[ids, np.arange(len(seed), len(seed) + len(new))]
                     live = np.r_[live, new]
                     seed += [f] * len(new)
         rows.append((f, ids.copy(), live.copy()))
-    O = np.full((len(seed), n, 2), np.nan, np.float32)
-    for f, i, p in rows:
-        O[i, f] = (p + .5) / scale - .5
-    long = np.isfinite(O[..., 0]).sum(1) >= 5
-    return O[long], np.array(seed, int)[long]
+    # Filtrar antes de expandir evita criar duas matrizes densas por alvo.
+    times = np.asarray(seed, dtype=int)
+    if not seed:
+        return np.empty((0,n,2),np.float32), times
+    frames,identities,positions = zip(*rows)
+    ids = np.concatenate(identities)
+    keep = np.bincount(ids, minlength=len(times)) >= 5
+    valid = keep[ids]
+    index = np.cumsum(keep) - 1
+    O = np.full((int(keep.sum()), n, 2), np.nan, np.float32)
+    ticks = np.repeat(frames, [len(i) for i in identities])
+    O[index[ids[valid]], ticks[valid]] = (np.concatenate(positions)[valid] + .5) / scale - .5
+    return O, times[keep]
 
 
 def shape_of(m, scale):
@@ -713,16 +747,20 @@ def between(R, t, known, cuts=()):
     n, idx = len(R), np.flatnonzero(known)
     shot = np.searchsorted(cuts, np.arange(n), side="right")
     R, t = R.copy(), t.copy()
+    left, right = S.frame_neighbors(n, idx, shot)
+    fallback = None
     for i in np.flatnonzero(~known):
-        a = idx[(idx < i) & (shot[idx] == shot[i])]
-        b = idx[(idx > i) & (shot[idx] == shot[i])]
-        if len(a) and len(b):
-            a, b = a[-1], b[0]
+        a, b = left[i], right[i]
+        if a >= 0 and b >= 0:
             s = (i - a) / (b - a)
             R[i] = S.rodrigues(s * S.rvec(R[b] @ R[a].T))[0] @ R[a]
             t[i] = (1 - s) * t[a] + s * t[b]
         else:
-            k = a[-1] if len(a) else b[0] if len(b) else idx[np.argmin(abs(idx - i))]
+            k = max(a, b)
+            if k < 0:
+                if fallback is None:
+                    fallback = S.nearest_frame(n, idx)[1]
+                k = fallback[i]
             R[i], t[i] = R[k], t[k]
     return R, t
 
@@ -747,9 +785,9 @@ def carry(gap, solid, cuts=(), fade=12):
     """Correção medida nas pontas firmes, levada para dentro do trecho: liga as duas pontas ou some aos poucos."""
     n, out, idx = len(gap), np.zeros_like(gap), np.flatnonzero(solid)
     shot = np.searchsorted(cuts, np.arange(n), side="right")
+    left, right = S.frame_neighbors(n, idx, shot)
     for i in np.flatnonzero(~solid):
-        a, b = idx[(idx < i) & (shot[idx] == shot[i])], idx[(idx > i) & (shot[idx] == shot[i])]
-        ends = [(gap[e], abs(e - i)) for e in (a[-1:].tolist() + b[:1].tolist())]
+        ends = [(gap[e], abs(e - i)) for e in (left[i], right[i]) if e >= 0]
         if len(ends) == 2:
             (p, u), (q, v) = ends
             near = p * v / (u + v) + q * u / (u + v)
@@ -791,9 +829,7 @@ def onward(lens, R, t, known, X, O, land, head, box, good, tem):
     n, seen = len(R), np.isfinite(O[..., 0])
     idx = np.flatnonzero(known)
     shot = np.searchsorted(lens.cuts, np.arange(n), side="right")
-    gap = np.abs(np.arange(n)[:, None] - idx)
-    gap = np.where(shot[:, None] == shot[idx], gap, 10**6)
-    away, side = gap.min(1), idx[gap.argmin(1)]
+    away, side = S.nearest_frame(n, idx, shot, missing=10**6)
     R, t, X = R.copy(), t.copy(), X.copy()
     held = np.zeros(n, bool)
     edge = lambda P, M: lens.project(P)[[0, 0, 1]] + head.ends(M) * lens.f / P[2]
@@ -851,8 +887,11 @@ def turned(lens, R, t, face, solid, tem, sizes, zoom=None, body=None, head=None,
     idx = np.flatnonzero(solid)
     shot = np.searchsorted(lens.cuts, np.arange(n), side="right")
     # Ligar duas leituras firmes erra pouco perto delas; as leituras fracas ganham peso no meio do trecho.
-    ends = [[idx[(idx < i) & (shot[idx] == shot[i])][-1:], idx[(idx > i) & (shot[idx] == shot[i])][:1]] for i in range(n)]
-    far = np.array([min([abs(int(e[0]) - i) for e in p if len(e)] or [99]) * (1 if len(p[0]) and len(p[1]) else 3) for i, p in enumerate(ends)], float)
+    left, right = S.frame_neighbors(n, idx, shot, strict=True)
+    f = np.arange(n)
+    far = np.minimum(np.where(left >= 0, f - left, n), np.where(right >= 0, right - f, n))
+    far = np.where(far == n, 99, far).astype(float)
+    far[(left < 0) | (right < 0)] *= 3
     spot, turn = good & todo, none.copy()
     mid = np.einsum("tij,j->ti", R, head.C) + t
     if body is not None:
@@ -989,7 +1028,7 @@ def solve_head(lens, face, O, seed, tem, sizes, zoom=None, body=None, height=Non
         far = np.where(soft, mid[:, 2] - np.einsum("tij,j->ti", R, head.C)[:, 2], np.nan)
     elif len(O):
         # Cada ponto pousa na cabeça no quadro visível mais perto de uma leitura do rosto.
-        away = np.abs(np.arange(n)[:, None] - idx).min(1)
+        away = S.nearest_frame(n, idx)[0]
         at = np.array([np.flatnonzero(s)[np.argmin(away[s])] for s in seen])
         for f in np.unique(at):
             j = np.flatnonzero(at == f)
@@ -1148,7 +1187,7 @@ def outline(m, scale):
     """Contorno de 48 pontos por quadro, em pixels do original."""
     out = np.full((len(m), 48, 2), np.nan)
     for f in np.flatnonzero(m.any((1, 2))):
-        poly = D.measure(m[f])["contorno"]
+        poly = D.contour_only(m[f])
         if len(poly) < 48:
             loop = np.r_[poly, poly[:1]]
             d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))]
@@ -1184,10 +1223,11 @@ def beside(row, grip, Y, t, others, arm=.7, ease=10):
 
 
 ORGANIC = S.LIVING | {
+    "irregular object",
     "bear", "giraffe", "rabbit", "mouse", "tiger", "monkey", "snake", "lizard", "turtle", "sheep",
     "cloth", "textile", "flag", "towel", "scarf", "t-shirt", "tee shirt", "blanket", "ribbon",
 }
-NOMINAL_SOLIDS = {"box", "laptop", "book", "microphone", "car", "tool", "bottle", "cup", "ball", "toy"}
+NOMINAL_SOLIDS = {"cone", "torus", "egg", "cylinder", "convex object", "box", "laptop", "book", "microphone", "car", "tool", "bottle", "cup", "ball", "toy"}
 
 
 def organic_track(out, lens, observations, relative_depth, depth, present, seed=None):
@@ -1201,7 +1241,28 @@ def organic_track(out, lens, observations, relative_depth, depth, present, seed=
             seen &= planted[:, None] & (shots[np.clip(seed, 0, len(shots) - 1), None] == shots[None, :])
     count = seen.sum(axis=1)
     keep = np.flatnonzero(count)
-    keep = np.sort(keep[np.argsort(-count[keep], kind="stable")[:256]])
+    ranked = keep[np.argsort(-count[keep], kind="stable")]
+    from areas_interaction import CORD, PAGE
+    if len(ranked)>256 and out.get("nome") in CORD | PAGE:
+        # Reserve part of the fixed budget for brief observations during bends and re-entry.
+        chosen = ranked[:128].tolist()
+        coverage = seen[chosen].sum(axis=0)
+        available = count>=2
+        available[chosen] = False
+        eligible = seen[available].any(axis=0)
+        while len(chosen)<256 and eligible.any():
+            f = np.argmin(np.where(eligible,coverage,np.inf))
+            candidates = np.flatnonzero(available & seen[:,f])
+            if not len(candidates):
+                eligible[f]=False
+                continue
+            j = candidates[np.argmax(count[candidates])]
+            chosen.append(j)
+            available[j]=False
+            coverage += seen[j]
+        keep = np.sort(list(dict.fromkeys(chosen+ranked.tolist()))[:256])
+    else:
+        keep = np.sort(ranked[:256])
     if not len(keep):
         return out
     # A zero is only a serialization placeholder. Every reader must honor visivel.
@@ -1270,7 +1331,12 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=(), *, deformab
     if not np.isfinite(refs).any():
         refs[np.flatnonzero(tem)[0]] = 0.
     z = np.exp(distance(refs, growth(O), tem, cuts=lens.cuts))
-    if deformable and (name in ORGANIC or force_deformable) and name not in HANDS and name not in HEADS:
+    from areas_interaction import CORD, PAGE, ROD, rod_pose
+    if solids and not force_deformable and name in ROD | {"tool","instrument","object"} and "m" in row:
+        rod=rod_pose(row,lens,z)
+        if rod is not None:
+            return {**base,**rod}
+    if deformable and (name in ORGANIC | CORD | PAGE or force_deformable) and name not in HANDS and name not in HEADS:
         # Locations used as anchors stay within the cut in which they were observed.
         centers = np.zeros((n, 3))
         shots = lens.shots(n)
@@ -1295,6 +1361,9 @@ def solve_target(row, lens, depth, faces=(), camera=None, others=(), *, deformab
     card = solve_card(row, lens, z, camera) if name in SHAPES else None
     if name in ROUND:
         card = solve_round(row, lens, z, camera, lens.cuts)
+        if card and recovery != "off":
+            from areas_recheck import retry_round
+            retry_round(card, row, lens, z, camera, lens.cuts)
     if card:
         out.update(movimento="rigido", R=card["R"], t=card["t"], pontos=card["pontos"], centro=card["t"], erro_px=card["erro_px"],
                    estado=lens.absent(bridge(["medida" if g else "estimada" for g in card["bons"]], tem, limit=bridge_limit, cuts=lens.cuts), tem),
@@ -1431,11 +1500,14 @@ def distinct(rows, log=print, shared=.7, least=10):
     out = []
     for r in sorted(rows, key=lambda r: -len(r["conferencia"])):
         for o in out:
-            both = np.flatnonzero(r["tem"] & o["tem"])
-            if r["nome"] != o["nome"] or len(both) < least:
+            if r["nome"] != o["nome"]:
                 continue
-            a, b = r["m"][both], o["m"][both]
-            if np.median((a & b).sum((1, 2)) / np.minimum(a.sum((1, 2)), b.sum((1, 2)))) > shared:
+            both = np.flatnonzero(r["tem"] & o["tem"])
+            if len(both) < least:
+                continue
+            from areas_masks import containment
+            ratios = [containment(r["m"][i], o["m"][i]) for i in both]
+            if np.median(ratios) > shared:
                 log(f"{r['nome']}: recorte repetido descartado")
                 break
         else:
@@ -1450,9 +1522,10 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
     from areas_hand import NAMES as HANDS, once
     from areas_round import SHAPES as ROUND, crop, sharp
     import areas_evidence as evidence
-    from areas_sensor import digest, load_frames
+    from areas_sensor import digest_stream, load_frames
     if recovery not in {"auto", "off", "dense"}:
         raise ValueError("recovery deve ser auto, off ou dense")
+    source_tracks=way
     frames, scale, _, _ = load_frames(video, first, n, 1280)
     size = frames[0].shape[1::-1]
     guides, main = (), None
@@ -1470,8 +1543,14 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
         main = body[0][:, :11].mean(1) * scale if alone else None
         from areas_arms import arms
         guides = arms(*body, scale, size)
-    pixels = digest(*frames) if cache else None
+    pixels = digest_stream(frames) if cache else None
     rows, notes = track(frames, names, cache, pixels=pixels, cuts=cuts, log=log, prefer=prefer, guides=guides, way=way, main=main)
+    if any("confirmed_instance" in d for _, d in names):
+        from areas_visual_set import reconcile
+        rows = reconcile(frames, rows, names, cache, cuts, log)
+    from areas_interaction import separate_leaves
+    if cache:
+        rows = separate_leaves(rows,cache,cuts)
     rows = disambiguate_limbs(distinct(rows, log), cuts)
     if alone and body is not None:
         rows = own_foot(rows, body[0] * scale, cuts, cache, log)
@@ -1501,7 +1580,10 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
                 for f in np.flatnonzero(other["m"].any((1, 2))):
                     m = other["m"][f]
                     hands[f] = hands[f] | m if f in hands else m
-    grays = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames]
+    from areas_blocks import append_frame
+    grays = []
+    for frame in frames:
+        grays = append_frame(grays, cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), len(frames))
     for r in rows:
         if r["nome"] in HANDS:
             r["leituras"] = once(frames, r["m"], cache, log)
@@ -1530,7 +1612,8 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
             reused += 1
             r.update(saved)
         else:
-            r["trilhas"], r["plantio"] = trails(grays, r["m"], scale, cuts)
+            from areas_interaction import CORD
+            r["trilhas"], r["plantio"] = trails(grays, r["m"], scale, cuts, filament=r["nome"] in CORD)
             if eligible:     # pele e rosto têm leitura própria
                 r["trilhas"], r["recuperacao"] = reconnect(grays, r["m"], r["trilhas"], scale, cuts, mode=recovery, rivals=lambda f: rivals(r, f))
                 count, linked = r["recuperacao"]["lacunas"], r["recuperacao"]["ligadas"]
@@ -1560,6 +1643,9 @@ def prepare(video, first, n, names, cache, cuts=(), log=print, prefer=None, peop
     thick = np.ones((9, 9), np.uint8)
     hide = (lambda f: cv2.dilate(np.any([m[f] for m in masks], 0).astype(np.uint8), thick)) if masks else None
     links = evidence.background(cache, sequence, n, lambda: relink(grays, scale, hide, cuts), log)
+    if source_tracks is not None:
+        from areas_interaction import phases
+        phases(rows,source_tracks[0],source_tracks[1],cuts,source_tracks[2])
     return rows, notes, links, body if alone else None
 
 
@@ -1571,7 +1657,7 @@ def tall(head, people, size, scale):
         if not head[f].any():
             continue
         m, s = max(v, key=lambda q: (q[0] & head[f]).sum())
-        x, y, a, b = cv2.boundingRect(m.astype(np.uint8))
+        x, y, a, b = bounds(m)
         top = np.flatnonzero(head[f].any(1))
         whole_ = x > 1 and y > 1 and x + a < w - 1 and y + b < h - 1
         # Em pé e inteira: a cabeça fica no alto e a pessoa tem de 5 a 9 cabeças.
@@ -1594,7 +1680,11 @@ def without(data, rows, notes):
             q = tracks[bg, f] * r["escala"]
             k = np.isfinite(q).all(1) & (q >= 0).all(1) & (q < [w, h]).all(1)
             x, y = q[k].astype(int).T
-            inside[np.flatnonzero(k)[r["m"][f][y, x].astype(bool)], f] = True
+            mask=r["m"][f]
+            if "fases" in r and r["fases"][f]=="movel":
+                # Reject mixed edge pixels around moving foreground during blur.
+                mask=cv2.dilate(mask.astype(np.uint8),np.ones((5,5),np.uint8))
+            inside[np.flatnonzero(k)[mask[y,x].astype(bool)], f] = True
     seen = np.isfinite(tracks[bg, :, 0])
     # Preserve clean observations bracketing temporary occlusions.
     inside |= ((inside.sum(1) > .2 * np.maximum(seen.sum(1), 1)) &

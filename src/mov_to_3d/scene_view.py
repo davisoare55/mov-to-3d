@@ -85,6 +85,7 @@ class View:
                 if part["state"][f] != "0" and (p := part["at"](f)) is not None and np.isfinite(p[:, 2]).any()]
         self.index = dict(
             up=plain(floor), focus=float(np.median(near)) if near else None,
+            times=plain((data.get("tempo") or {}).get("segundos")),
             size=data["tamanho"], fps=data["fps"], frames=self.n, first=data["primeiro_quadro"], cuts=data.get("cortes") or [],
             focal=plain(world["focal_px"]), center=plain(world.get("centro_px") or [v / 2 for v in data["tamanho"]]),
             R=plain(world["rotacao_camera"]), origin=plain(world["origem_camera"]), shot=plain(world["tomada"]),
@@ -93,6 +94,8 @@ class View:
             planes=[p["name"] for p in self.parts if p["kind"] == "superficie"], marks=self.marks(world, data["tamanho"]),
             targets=plain(data.get("alvos") or []), floors=[{k: plain(a[k]) for k in ("tomada", "estado", "plano", "aviso", "evidencias") if k in a}
                                                            for a in world.get("alinhamento") or []],
+            cameraStates="".join("2" if state in MEASURED else "0" if state in ABSENT else "1"
+                                 for state in ((data["areas"].get("Camera") or {}).get("estado") or [])[:self.n]),
             camera=plain((data["areas"].get("Camera") or {}).get("validacao")),
             parts=[{k: v for k, v in p.items() if k not in ("at", "hidden")} for p in self.parts])
 

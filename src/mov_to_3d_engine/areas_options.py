@@ -7,7 +7,7 @@ import numpy as np
 
 PROFILES = {
     "auto": ("can", "cell phone", "hand", "arm", "foot", "head", "person", "bottle", "cup", "ball", "book",
-             "laptop", "box", "bag", "microphone", "car", "animal", "toy", "tool"),
+             "laptop", "box", "bag", "microphone", "car", "animal", "toy", "tool", "train car", "bus", "truck", "dog", "bird", "horse", "cat", "goat", "camel"),
     "product": ("cell phone", "can", "bottle", "box", "book", "cup", "laptop", "microphone",
                 "tool", "computer screen", "camera", "watch", "glasses", "hand"),
     "sports": ("ball", "racket", "skateboard", "bicycle", "helmet", "shoe", "person", "hand", "head"),
@@ -42,6 +42,9 @@ def labels(names, profile="auto", automatic=False, flexible=()):
     if any(not x or x.startswith("-") for x in explicit):
         raise ValueError("Informe um nome de alvo válido")
     search = PROFILES[profile] if automatic or profile != "auto" else ()
+    if automatic and profile=="auto":
+        from areas_interaction import EXTRA
+        search=(*search,*EXTRA)
     return list(dict.fromkeys([*explicit, *search])), set(explicit), tuple(forced)
 
 

@@ -189,17 +189,23 @@ test "$UV_NO_DEV" = "1"
 test -z "${MOV_TO_3D_ROOT+x}"
 if [ ! -e .failed-once ]; then touch .failed-once; exit 42; fi
 mkdir -p .venv/bin .venv-sam31/bin
-cp /usr/bin/true .venv/bin/python
+cat > .venv/bin/python <<'FIXTURE_PYTHON'
+#!/bin/bash
+set -eu
+if [ "$1" = --version ]; then exit 0; fi
+test "$1" = -c
+test "$2" = 'import sys; from mov_to_3d.models import install; install(compact=True, groups=sys.argv[1:] or None)'
+test "$MOV_TO_3D_MODELS" = "$(cd ../.. && pwd)/models"
+if [ ! -e .fixture-models-available ]; then exit 47; fi
+touch .fixture-models-invoked
+FIXTURE_PYTHON
+chmod +x .venv/bin/python
 cp /usr/bin/true .venv-sam31/bin/python
 cat > .venv/bin/mov-to-3d <<'FIXTURE_CLI'
 #!/bin/bash
 set -eu
 if [ "$1" = summary ]; then exit 0; fi
-test "$1" = models
-test "$2" = --accept-licenses
-test "$MOV_TO_3D_MODELS" = "$(cd ../.. && pwd)/models"
-if [ ! -e .fixture-models-available ]; then exit 47; fi
-touch .fixture-models-invoked
+exit 48
 FIXTURE_CLI
 chmod +x .venv/bin/mov-to-3d
 if [ -e .force-failure ]; then exit 43; fi

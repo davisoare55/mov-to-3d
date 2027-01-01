@@ -21,6 +21,37 @@ PALM = .09          # punho à base do dedo médio
 MOUTH_EYES = dict(eyes=[33, 133, 159, 145, 362, 263, 386, 374], mouth=[61, 291, 0, 17])
 
 
+def frame_neighbors(n, idx, shots=None, strict=False):
+    """Leituras anterior e seguinte em duas passagens. -1 indica ausência."""
+    f = np.arange(n)
+    found = np.zeros(n, bool)
+    found[idx] = True
+    left = np.maximum.accumulate(np.where(found, f, -1))
+    right = np.minimum.accumulate(np.where(found, f, n)[::-1])[::-1]
+    if strict and n:
+        left = np.r_[-1, left[:-1]]
+        right = np.r_[right[1:], n]
+    right[right == n] = -1
+    if shots is not None:
+        left[shots[left] != shots] = -1
+        right[shots[right] != shots] = -1
+    return left, right
+
+
+def nearest_frame(n, idx, shots=None, missing=None):
+    """Empates vão ao quadro anterior, como argmin nas leituras ordenadas."""
+    if not len(idx):
+        raise ValueError("Nenhuma leitura disponível")
+    a, b = frame_neighbors(n, idx, shots)
+    f = np.arange(n)
+    near = np.where((b < 0) | ((a >= 0) & (f - a <= b - f)), a, b)
+    distance = np.abs(f - near)
+    absent = near < 0
+    distance[absent] = n + 1 if missing is None else missing
+    near[absent] = idx[0]
+    return distance, near
+
+
 def rodrigues(r):
     """Vetores de rotação (N,3) para matrizes (N,3,3)."""
     r = np.asarray(r, float).reshape(-1, 3)
@@ -504,7 +535,7 @@ def solve_face(D, lens, *, recovery="off"):
     mid, tall = L[idx, :, :2].mean(1), np.ptp(L[idx, :, 1], axis=1)
     jump = (np.linalg.norm(np.diff(mid, axis=0), axis=1) > .8 * tall[1:]) | (abs(np.diff(np.log(tall))) > .5) | (np.diff(idx) > 12)
     lens.cuts = sorted({*lens.cuts, *map(int, idx[1:][jump])})
-    away = np.abs(np.arange(n)[:, None] - idx[None]).min(1)
+    away = nearest_frame(n, idx)[0]
     S = face_shape(L)
     tri = oriented(triangles(), S)
     R, t = np.zeros((n, 3, 3)), np.zeros((n, 3))
@@ -1531,8 +1562,10 @@ def doubtful_zoom(D, lens, depth, hold, camera, least=.03, same=1.06):
     held = hold[D["cls"] == FUNDO]
     miss = lambda c: np.where(held, travel_misfit(c, lens, O), np.nan)
     old = miss(camera)
-    for k in (0., 2.):
-        other = solve_travel(D, lens, depth, hold, zoom=True, start=dict(camera, zoom=np.exp(k * z)))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as pool:     # duas partidas que não dependem uma da outra
+        trials = list(pool.map(lambda k: solve_travel(D, lens, depth, hold, zoom=True, start=dict(camera, zoom=np.exp(k * z))), (0., 2.)))
+    for other in trials:
         if other is None:
             continue
         apart = np.log(np.asarray(other["zoom"], float)) - z
@@ -1586,6 +1619,31 @@ def zoom_jumps(D, whole, lens, depth, hold, camera, k):
     if here.sum() < 8 or np.median(new[here]) > .7 * np.median(old[here]) or rest.any() and np.median(new[rest]) > 1.03 * np.median(old[rest]):
         return camera
     return trial
+
+
+def coherent_scale_change(tracks, shots):
+    """Trigger a competing lens fit, never infer a zoom from scale alone."""
+    # Short baselines keep background tracks alive during a rapid push-in.
+    for start in range(0, tracks.shape[1] - 8, 4):
+        end = start + 8
+        if shots[start] != shots[end]:
+            continue
+        x, y = tracks[:, start], tracks[:, end]
+        good = np.isfinite(x).all(1) & np.isfinite(y).all(1)
+        if good.sum() < 24:
+            continue
+        x, y = x[good], y[good]
+        span = np.ptp(x, axis=0)
+        if min(span) < 60:
+            continue
+        matrix, inliers = cv2.estimateAffinePartial2D(
+            x, y, ransacReprojThreshold=max(2., .006 * max(span)), maxIters=80)
+        if matrix is None or inliers.mean() < .65:
+            continue
+        scale = np.hypot(*matrix[:, 0])
+        if scale > 1.18 or 0. < scale < 1 / 1.18:
+            return True
+    return False
 
 
 def steadfast(D, lens, depth, hold, walk, limits=(8., 4., 2.5), least=40, ready=False):
@@ -2077,8 +2135,11 @@ def solve_body(D, lens, depth=None, face=None, *, recovery="off"):
         flow, _ = local_flow(T, path, .05 * size)
         J[:, j] = fuse_path(det, flow, .012 * size, cuts=cuts)
     z = np.full((n, 33), np.nan)
+    # A distal image patch can be confirmed without a matching 3D detection.
+    # Keep it for the 2D track but never feed that inconsistent pair to PnP.
+    image_only = D.get("body_image_only")
     for i in np.where(ok)[0]:
-        k = vis[i]
+        k = vis[i] if image_only is None else vis[i] & ~image_only[i]
         if k.sum() >= 6:
             good, rv, tv = first_pose(W[i, k], J[i, k], lens.K)
             if good and tv[2, 0] > .1:
@@ -2100,7 +2161,7 @@ def solve_body(D, lens, depth=None, face=None, *, recovery="off"):
         if valid.any():
             factor = float(np.median(v.T[valid] / Z[:, [11,12]][valid]))
     P3 = lens.ray(J) * (Z * factor)[..., None]
-    dist = np.abs(np.arange(n)[:,None] - np.flatnonzero(ok)).min(1)
+    dist = nearest_frame(n, np.flatnonzero(ok))[0]
     state = lens.absent(["medida" if o else "estimada" if d<=5 else "ausente" for o,d in zip(ok,dist)], ok)
     out = dict(tipo="corpo", pontos3d=P3, pontos2d=J, visivel=vis.astype(int), ossos=np.array(BODY_BONES), inicio=0,
                estado=state, fator=factor)
@@ -2120,7 +2181,9 @@ def hand_depth(hands, depth):
         path = np.full((21, depth.n, 2), np.nan)
         path[:, a:a + m] = h["pontos2d"].transpose(1, 0, 2)
         z = depth.along(path)[:, a:a + m].T
-        k = float(np.nanmedian(z / h["pontos3d"][..., 2])) if np.isfinite(z).any() else np.nan
+        base = h["pontos3d"][..., 2]
+        valid = np.isfinite(z) & (z > 0) & np.isfinite(base) & (base > 1e-6)
+        k = float(np.median(z[valid] / base[valid])) if valid.any() else np.nan
         if np.isfinite(k) and .3 < k < 3:
             h["pontos3d"], h["fator"], h["origem_distancia"] = h["pontos3d"] * k, k, "profundidade"
 
@@ -2171,7 +2234,7 @@ def world_objects(D, world, lens, most=8):
 
 
 # Vivos e tecidos se deformam: nunca viram peça rígida, mesmo parados.
-LIVING = {"smoke", "fire", "foam", "fabric", "fur", "person", "hand", "face", "hair", "foot", "animal", "bird", "dog", "cat", "horse", "tree", "plant", "flower",
+LIVING = {"camel", "goat", "smoke", "fire", "foam", "fabric", "fur", "person", "hand", "face", "hair", "foot", "animal", "bird", "dog", "cat", "horse", "tree", "plant", "flower",
           "grass", "water", "cloud", "shirt", "clothes", "food", "child", "man", "woman", "baby", "doctor", "hippopotamus", "lion",
           "elephant", "zebra", "cow", "fish", "butterfly", "insect", "arm", "leg", "finger", "skin", "beard", "mouth", "pants",
           "dress", "lab coat", "curtain", "sea", "river", "leaf", "branch", "vein"}
