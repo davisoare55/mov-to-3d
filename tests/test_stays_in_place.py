@@ -168,3 +168,11 @@ def test_a_job_leaves_the_computer_free_for_the_person(monkeypatch):
     monkeypatch.setattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x4000, raising=False)
     monkeypatch.setattr(engine, "WINDOWS", True)
     assert engine.background() == {"creationflags": 0x08004000}
+
+
+def test_animal_head_does_not_prove_human_pose():
+    head, person = (16, 16, 38, 28), (14, 14, 40, 95)
+    dog = seen("dog", person)
+    assert body_unseen(skeleton(), [seen("person"), seen("head", head), dog])
+    assert not body_unseen(skeleton(), [seen("person", person), seen("head", head), dog])
+    assert not body_unseen(skeleton(), [seen("person"), seen("head", head), seen("dog", (0,0,8,8))])

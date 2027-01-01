@@ -25,14 +25,22 @@
   "url": "https://github.com/cvg/GeoCalib/releases/download/v1.0/geocalib-pinhole.tar",
   "size": 116074121,
   "sha256": "86d6aeacd8bbd974c59ce39f61854e00d36911c732ad89be471476fd708722ac",
-  "license": "CC-BY-4.0"
+  "license": "CC-BY-4.0",
+  "compact": {
+   "size": 58189901,
+   "sha256": "fba84f091e747d733efad053195c7283ef50a944c42005a4594f60f05e2cae09"
+  }
  },
  {
   "path": "sam2.1_hiera_tiny.pt",
   "url": "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt",
   "size": 156008466,
   "sha256": "7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "compact": {
+   "size": 89915025,
+   "sha256": "70696947791852e7e9bdff7ab28003089621d4f54a9011878dd88c61b4db4a9e"
+  }
  },
  {
   "path": "da3-small/config.json",
@@ -46,7 +54,11 @@
   "url": "https://huggingface.co/depth-anything/DA3-SMALL/resolve/e08cab65ca0ec38e7826075418411ab90cab4da3/model.safetensors",
   "size": 137248940,
   "sha256": "364492e38a3a06d221ac75da7f6621ada3f2361cd24fde11ba79091e9f40efcf",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "compact": {
+   "size": 108527652,
+   "sha256": "ce8c5aaaae31a6a7d43068eb74c35de260924d0eac13d085c680733f17364d2c"
+  }
  },
  {
   "path": "sam3d-body-6bit/config.json",
@@ -81,7 +93,11 @@
   "url": "https://huggingface.co/netprojects/SAM-3D-Body-DINOv3-MLX-6bit/resolve/be1a7d48864c036c8cb2e05e8ec4d796105869c4/model.safetensors",
   "size": 1804761962,
   "sha256": "c3c8d6d68d0d2cbbfe71b6e77db188bd5e7b15b3635be3602f26e420b993d0e7",
-  "license": "SAM License"
+  "license": "SAM License",
+  "compact": {
+   "size": 1132309247,
+   "sha256": "5888ab422dc62135c06d3f83568e24d16e9eabaf827ac1ba0b9a074735025335"
+  }
  },
  {
   "path": "sam31-mlx/config.json",
@@ -116,7 +132,11 @@
   "url": "https://huggingface.co/appautomaton/sam3.1-multiplex-bf16-mlx/resolve/c087cfe51bfaa98f4d272d416317ecdf5221b8b9/model.safetensors",
   "size": 1746635267,
   "sha256": "0af0f7c5fa26c9668ebf39b8b151822587ea5bfb8a001d26653c2df9837e53b9",
-  "license": "SAM License"
+  "license": "SAM License",
+  "compact": {
+   "size": 565801228,
+   "sha256": "10df503f629dd054463aa2a857faf19d28ee322d29e8295e36e5c39cc26d4f1d"
+  }
  },
  {
   "path": "rtmo-m_16xb16-600e_body7-640x640-39e78cc4_20231211.zip",

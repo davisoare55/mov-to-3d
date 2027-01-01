@@ -27,8 +27,11 @@ def key_of(world):
     return next((k for k in ("pontos3d", "pontos_vivos", "centro", "origem") if k in world), None)
 
 
-def unite(result, z):
-    """Muda result e devolve a malha na escala da cena. Sem medida suficiente, não mexe na tomada."""
+def unite(result, z, settle=None):
+    """Muda result e devolve a malha na escala da cena. Sem medida suficiente, não mexe na tomada.
+
+    settle: ajuste da malha já no lugar, antes de mãos e objetos irem para a distância dela.
+    """
     w, areas = result["mundo"], result["areas"]
     C, R, f, shots = (np.asarray(w[k]) for k in ("origem_camera", "rotacao_camera", "focal_px", "tomada"))
     middle = np.asarray(result["tamanho"]) / 2
@@ -80,11 +83,14 @@ def unite(result, z):
     z["escala"] = scale.astype(np.float32)
 
     from areas_consensus import refine
-    old = z["juntas"][:,:,2].mean(1)
+    torso = [5,6,9,10] if z["juntas"].shape[1] > 10 else slice(None)
+    old = z["juntas"][:,torso,2].mean(1)
     z = refine(result,z,trunk)
+    if settle:
+        z = settle(z)
     for t,(a,b) in trunk.items():
         j = row[t]
-        trunk[t] = a,b+(z["juntas"][j,:,2].mean()-old[j])/scale[j]
+        trunk[t] = a,b+(z["juntas"][j,torso,2].mean()-old[j])/scale[j]
     skin = {}
 
     def outline(t):
@@ -215,3 +221,46 @@ def redundant(areas, keep=()):
                 found.append(name)
                 break
     return found
+
+
+def off_feet(data, cache):
+    """Dedo do pé lido como mão: quadro cujas juntas caem dentro do recorte de um pé sai do rastro.
+
+    O recorte do pé não inclui a mão que passa na frente dele, então a mão de verdade fica de fora.
+    """
+    from areas_rest import _Views
+    feet = {k: a for k, a in data["areas"].items() if a.get("nome") == "foot" and a.get("recorte")}
+    if not feet:
+        return []
+    try:
+        views = _Views({**data, "areas": feet}, cache)
+    except (OSError, ValueError, KeyError):
+        return []
+    removed = []
+    for name, area in list(data["areas"].items()):
+        if area.get("tipo") != "mao":
+            continue
+        live = (area.get("mundo") or {}).get("pontos3d")
+        for j, state in enumerate(area["estado"]):
+            if state == "ausente":
+                continue
+            i = j + int(area.get("inicio") or 0)
+            points = np.asarray(area["pontos2d"][j], float)[:, :2]
+            for key in feet:
+                if i >= len(views.bits[key][0]):
+                    continue
+                mask = views.mask(key, i)
+                q = np.rint(points * mask.shape[1] / data["tamanho"][0]).astype(int)
+                q = q[((q >= 0) & (q < mask.shape[::-1])).all(1)]
+                if mask[q[:, 1], q[:, 0]].sum() < .6 * len(points):
+                    continue
+                for seq in (area["pontos2d"], area["pontos3d"], live):
+                    if seq and j < len(seq) and seq[j]:
+                        seq[j] = np.zeros_like(seq[j], float).tolist()
+                area["estado"][j] = "ausente"
+                area.setdefault("sobre_o_pe", []).append(i)
+                break
+        if area.get("sobre_o_pe") and all(s == "ausente" for s in area["estado"]):
+            del data["areas"][name]
+            removed.append(name)
+    return removed

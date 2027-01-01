@@ -6,6 +6,7 @@ dá o lugar aproximado de cada ponto antigo, e o encaixe fino na imagem confirma
 Onde os pontos atravessam sozinhos nada muda.
 """
 import cv2
+from areas_masks import bounds
 import numpy as np
 
 FEW = 8         # menos pontos que isso atravessando de um quadro ao outro: a ligação se perdeu
@@ -53,7 +54,7 @@ def breaks(O, cuts=()):
 
 
 def pattern(sift, gray, m):
-    x, y, w, h = cv2.boundingRect(m.astype(np.uint8))
+    x, y, w, h = bounds(m)
     x, y, cut = max(0, x - 8), max(0, y - 8), np.s_[max(0, y - 8):y + h + 8, max(0, x - 8):x + w + 8]
     near = cv2.dilate(m[cut].astype(np.uint8), np.ones((9, 9), np.uint8))
     k, d = sift.detectAndCompute(cv2.createCLAHE(3., (4, 4)).apply(gray[cut]), near)
@@ -132,7 +133,7 @@ def again(grays, m, O, scale, cuts=(), *, holes=None, direct=None):
                 continue
             p = ((O[who, a] + .5) * scale - .5).astype(np.float32)
             first = None if local else pattern(sift, grays[a], m[a])
-            reach = max(6., .06 * max(cv2.boundingRect(m[a].astype(np.uint8))[2:]))
+            reach = max(6., .06 * max(bounds(m[a])[2:]))
             for f in (range(back[0], min(back[0]+3, len(grays))) if local else back):
                 if local and (any(lost < c <= f for c in cuts) or not m[f].any()):
                     break
@@ -143,7 +144,7 @@ def again(grays, m, O, scale, cuts=(), *, holes=None, direct=None):
                 if not local and f not in cache:
                     cache[f] = pattern(sift, grays[f], m[f])
                 if local:
-                    boxes = [cv2.boundingRect(m[t].astype(np.uint8)) for t in (a, f)]
+                    boxes = [bounds(m[t]) for t in (a, f)]
                     if min(min(b[2:]) for b in boxes) < 10:
                         continue
                     delta = np.subtract(boxes[1], boxes[0])

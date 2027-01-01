@@ -16,6 +16,14 @@ def parser():
     s = sub.add_parser("models", help="download the pinned models")
     s.add_argument("--accept-licenses", action="store_true", help="you read THIRD_PARTY.md and accept the model licences")
     sub.add_parser("inspect", help="video size, frame rate and length").add_argument("video")
+    s = sub.add_parser("lowpoly", help="export separate experimental Q6 meshes from cached object masks (Mac)")
+    s.add_argument("video")
+    s.add_argument("result")
+    s.add_argument("output", help="new directory for individual GLBs")
+    s.add_argument("--weights", required=True, type=Path)
+    s.add_argument("--cache", type=Path, default=Path.home() / "Library/Caches/MOVto3D")
+    s.add_argument("--next", dest="more", action="append", nargs=3, metavar=("VIDEO", "RESULT", "OUTPUT"),
+                   help="process another video using the same Q6 weights and cache")
     s = sub.add_parser("track", help="track a video range")
     s.add_argument("video"); s.add_argument("output", help="new .json file")
     s.add_argument("--start-frame", type=int, default=0); s.add_argument("--frames", type=int, default=0)
@@ -24,6 +32,7 @@ def parser():
     s.add_argument("--quality", default="light", choices=list(engine.QUALITY)); s.add_argument("--automatic", action="store_true")
     s.add_argument("--surface", dest="surfaces", action="append", default=[], metavar="FRAME,X,Y,W,H")
     s.add_argument("--point", dest="points", action="append", default=[], metavar="FRAME,X,Y")
+    s.add_argument("--lowpoly", type=Path, metavar="Q6_GGUF", help="also export meshes to a new sibling .meshes directory on Mac")
     s.add_argument("--ground", default="auto")
     focal = s.add_mutually_exclusive_group()
     focal.add_argument("--focal-px", type=float)
@@ -94,6 +103,12 @@ def main(argv=None):
             output = Path(a.output).expanduser().absolute()
             run(engine.compositor_command(a.action, result, output, getattr(a, "video", None)))
             out = {a.action: str(output)}
+        elif a.action == "lowpoly":
+            from .lowpoly import export_batch
+            jobs = [(engine.video_file(v), engine.load_result(r), Path(o), a.cache)
+                    for v, r, o in [(a.video, a.result, a.output), *(a.more or [])]]
+            reports = export_batch(jobs, a.weights)
+            out = reports if a.more else reports[0]
         elif a.action == "summary":
             out = engine.summarize(a.result)
         else:
@@ -107,6 +122,12 @@ def main(argv=None):
                                          anchor_check=a.anchor_check, fine_depth=a.fine_depth, solids=a.solids,
                                          deformable=a.deformable, share=a.share, maps=a.maps, **marks))
                 out = dict(result=str(output), **engine.summarize(output))
+                if a.lowpoly:
+                    from .lowpoly import export_objects
+                    try:
+                        out["lowpoly"] = export_objects(video, engine.load_result(output), output.with_suffix(".meshes"), a.lowpoly)
+                    except (ValueError, RuntimeError, OSError) as exc:
+                        out["lowpoly_error"] = str(exc)
             else:
                 result = Path(a.result).expanduser().resolve(strict=True)
                 engine.load_result(result)

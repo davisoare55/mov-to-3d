@@ -67,9 +67,9 @@ def depth_lens(frames, folder, group=26):
     """
     import cv2
     import mlx.core as mx
-    from mlx_cv.models.depth_anything_v3 import DA3MultiViewConfig, DepthAnythingV3MultiView
+    import areas_compact
     import areas_cpu
-    model = DepthAnythingV3MultiView.from_pretrained(str(folder), config=DA3MultiViewConfig.small())
+    model = areas_compact.deep(folder)
     areas_cpu.dense(model)
     if sys.platform != "darwin" and not areas_cpu.active():
         slim(model)
@@ -107,21 +107,103 @@ class Once:
         return self.out
 
 
+def fused(model):
+    """A mesma atenção, na versão pronta da placa da Apple: não monta a tabela inteira na memória."""
+    import mlx.core as mx
+    from mlx_cv.models.sam3.real_detr import Sam3Attention
+    from mlx_cv.models.sam3.real_vision import Sam3ViTRoPEAttention, apply_rotary_pos_emb_2d
+
+    def attend(self, q, k, v, turn=None, mask=None):
+        heads = getattr(self, "num_heads", None) or self.num_attention_heads
+        q, k, v = (f(x).reshape(x.shape[0], -1, heads, self.head_dim).transpose(0, 2, 1, 3)
+                   for f, x in ((self.q_proj, q), (self.k_proj, k), (self.v_proj, v)))
+        if turn is not None:
+            q, k = apply_rotary_pos_emb_2d(q, k, *turn)
+        kind, wide = v.dtype, self.head_dim
+        # Só a comparação vai em 16 bits, que o M5 acelera; somas e normas seguem em 32.
+        q, k, v = (x.astype(mx.float16) for x in (q, k, v))
+        if wide < 64:       # a versão pronta começa em 64: zeros no fim não mudam a conta
+            q, k, v = (mx.pad(x, [(0, 0)] * 3 + [(0, 64 - wide)]) for x in (q, k, v))
+        out = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scaling, mask=None if mask is None else mask.astype(mx.float16))
+        return self.o_proj(out[..., :wide].astype(kind).transpose(0, 2, 1, 3).reshape(out.shape[0], out.shape[2], -1))
+
+    class Mixed(Sam3Attention):
+        def __call__(self, q, k, v, mask=None):
+            return attend(self, q, k, v, mask=mask)
+
+    class Turned(Sam3ViTRoPEAttention):
+        def __call__(self, x, turn):
+            return attend(self, x, x, x, turn).reshape(x.shape)
+    for _, m in model.named_modules():
+        if type(m) in (Sam3Attention, Sam3ViTRoPEAttention):
+            m.__class__ = Mixed if type(m) is Sam3Attention else Turned
+
+
+class Names:
+    """Todos os nomes na mesma imagem: imagem e textos são lidos uma vez, e só nome achado ganha máscara.
+
+    As contas são as de SAM3Processor.predict; muda só o que deixa de ser repetido.
+    """
+    def __init__(self, processor, names, few=4):
+        import mlx.core as mx
+        self.p, self.names, self.few = processor, names, few
+        m = processor.model
+        fused(m)
+        ids = mx.concatenate([mx.array(processor.tokenizer(x)) for x in names])
+        self.valid = mx.concatenate([ids != 0, mx.ones((len(names), 1), dtype=mx.bool_)], 1)
+        self.text = m.get_text_features(ids, None)
+        mx.eval(self.text, self.valid)
+
+    def __call__(self, image):
+        import mlx.core as mx
+        from mlx_cv.models.sam3.sam31_modeling import _key_padding_mask, inverse_sigmoid
+        from mlx_cv.models.sam3.sam31_session import _resize_bilinear_nhwc
+        p, m = self.p, self.p.model
+        ready, context = p.processor.preprocess([image])
+        turn = context.frames[0].transform
+        see = m.vision_encoder(mx.array(ready["pixel_values"]))
+        maps, low, place = list(see.fpn_hidden_states), see.fpn_hidden_states[-1], see.fpn_position_encoding[-1]
+        h, w, c = low.shape[1:]
+        shape = m.geometry_encoder.encode_empty_prompt(low.reshape(1, -1, c), place.reshape(1, -1, c))
+        mx.eval(maps, place, shape)
+        for a in range(0, len(self.names), self.few):
+            text, valid = self.text[a:a + self.few], self.valid[a:a + self.few]
+            n = len(text)
+            many = lambda x: mx.broadcast_to(x, (n, *x.shape[1:]))
+            prompt, mask = mx.concatenate([text, many(shape)], 1), _key_padding_mask(valid)
+            enc = m.detr_encoder(vision_features=[many(low)], text_features=prompt, vision_pos_embeds=[many(place)], prompt_cross_attn_mask=mask)
+            dec = m.detr_decoder(vision_features=enc.last_hidden_state, text_features=prompt, vision_pos_encoding=enc.pos_embeds_flattened,
+                                 text_cross_attn_mask=mask, spatial_shapes=[(h, w)])
+            last, there = dec.intermediate_hidden_states[-1:], mx.sigmoid(dec.presence_logits[-1])
+            boxes = mx.sigmoid(inverse_sigmoid(dec.reference_boxes[-1]) + m.detr_decoder.box_head(last[0]))
+            logits = m.dot_product_scoring(last, prompt, valid)[-1, ..., 0]
+            scores = mx.sigmoid(mx.clip(inverse_sigmoid(mx.sigmoid(logits) * there), -10., 10.)) * there
+            mx.eval(scores, boxes, last, enc.last_hidden_state)
+            for i in range(n):
+                keep = np.flatnonzero(np.asarray(scores[i]) >= p.score_threshold)
+                if not len(keep):
+                    continue
+                x, y, u, v = np.moveaxis(np.asarray(boxes[i], np.float32)[keep], -1, 0)
+                box = turn.invert_boxes(np.stack([x - u / 2, y - v / 2, x + u / 2, y + v / 2], -1) * 1008., clip=True).astype(np.float32)
+                one = None if mask is None else mask[i:i + 1]
+                drawn = m.mask_decoder(decoder_queries=last[0, i:i + 1], backbone_features=maps, encoder_hidden_states=enc.last_hidden_state[i:i + 1],
+                                       prompt_features=prompt[i:i + 1], prompt_cross_attn_mask=one).pred_masks[0]
+                drawn = np.asarray(_resize_bilinear_nhwc(mx.take(drawn, mx.array(keep), axis=0)[..., None], (1008, 1008))[..., 0])
+                yield a + i, box, np.asarray(scores[i], np.float32)[keep], [turn.invert_mask(k > 0) for k in drawn]
+
+
 def name_lens(frames, names, folder, score, only=None):
     """Máscaras por nome em texto livre (SAM 3.1)."""
-    import mlx.core as mx
-    import mlx.nn as nn
+    import areas_compact
     import areas_cpu
-    from mlx_cv.models.sam3.sam31_predictor import SAM3Processor
-    p = SAM3Processor.from_pretrained(str(folder), local_files_only=True, score_threshold=score)
-    if areas_cpu.active():
-        areas_cpu.dense(p.model)
-    else:
-        nn.quantize(p.model, group_size=64, bits=4,
-                    class_predicate=lambda _, m: isinstance(m, nn.Linear) and m.weight.shape[-1] % 64 == 0)
-    mx.eval(p.model.parameters())
-    once = Once(p.model.vision_encoder)
-    p.model.vision_encoder = once
+    p = areas_compact.namer(folder, score)
+    quick = None
+    if sys.platform == "darwin" and not areas_cpu.active():
+        try:
+            quick = Names(p, names)
+        except Exception as e:      # outra versão da biblioteca: segue pelo caminho de antes
+            print(f"Identificação rápida indisponível: {type(e).__name__}: {e}", flush=True)
+    once = None
     rows, masks = [], []
     # Reuse deterministic detections only on byte-identical image samples.
     import hashlib
@@ -137,6 +219,20 @@ def name_lens(frames, names, folder, score, only=None):
                 masks.append(masks[j])
             continue
         start=len(rows)
+        if quick is not None:
+            try:
+                found = list(quick(f[..., ::-1].copy()))
+            except Exception as e:
+                print(f"Identificação rápida indisponível: {type(e).__name__}: {e}", flush=True)
+                quick = None
+        if quick is not None:
+            for j, boxes, scores, drawn in found:
+                rows += [(i, j, float(s), *map(float, box)) for box, s in zip(boxes, scores)]
+                masks += [np.packbits(np.asarray(m, bool)) for m in drawn]
+            known[key]=(i,start,len(rows))
+            continue
+        if once is None:
+            once = p.model.vision_encoder = Once(p.model.vision_encoder)
         once.out = None
         for name in names:
             r = p.predict(f[..., ::-1].copy(), name)

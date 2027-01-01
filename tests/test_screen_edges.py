@@ -33,3 +33,23 @@ def test_smoothing_respects_cuts_and_missing_frames():
     assert 143 <= result[3][-1] < 145
     assert rows[3][-1] == 147
     assert stable_lines([]) == []
+
+
+def test_banded_matches_dense_on_short_runs_cuts_and_outliers():
+    from screen_edges import stable_lines
+    rng = np.random.default_rng(123)
+    rows = []
+    expected = []
+    for start, n in [(0, 3), (3, 4), (10, 24)]:
+        x = rng.normal(360, 3, n)
+        x[1] += 41
+        rows.extend([[start+i, 0., 75., 0., v] for i, v in enumerate(x)])
+        second = np.diff(np.eye(n), n=2, axis=0)
+        z = x
+        for _ in range(6):
+            w = 1 / np.sqrt(1 + ((z-x)/6.)**2)
+            z = np.linalg.solve(6 * second.T @ second + np.diag(w), w*x)
+        expected.extend(z)
+    result = stable_lines(rows, [3], 1/3)
+    np.testing.assert_allclose(np.array(result)[:, 4], expected, rtol=0, atol=1e-9)
+    np.testing.assert_array_equal(np.array(result)[:, 0], np.array(rows)[:, 0])

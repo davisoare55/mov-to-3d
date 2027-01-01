@@ -145,8 +145,8 @@ def test_mhr_exports_interpolated_indices_separate_from_model_readings(tmp_path,
 
     monkeypatch.setattr(areas_mesh, "bodies", read_ground_truth)
     monkeypatch.setattr(areas_polish, "mesh", lambda z, shot: {})
-    monkeypatch.setattr(areas_body, "polish", lambda z, *args: (z, {}))
-    monkeypatch.setattr(areas_unite, "unite", lambda r, z: z)
+    monkeypatch.setattr(areas_body, "polish", lambda z, *args, **kwargs: (z, {}))
+    monkeypatch.setattr(areas_unite, "unite", lambda r, z, *args, **kwargs: z)
     monkeypatch.setattr(areas_align, "sole_reference", lambda *args: None)
     areas_mesh.capture_body(result, "fixture", tmp_path / "body.json", tmp_path)
     assert body["mhr"]["quadros_modelo"] == [0,1,3,4]

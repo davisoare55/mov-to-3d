@@ -358,6 +358,13 @@ def classify(result, overrides=None, object_tracks=None):
                 row.pop("vertices",None)
                 row["estado"]="movel"
                 row["motivo"]="parte articulada"
+            phases=a.get("fases_movimento")
+            if mode=="auto" and phases and len(phases)==len(frames):
+                local=np.asarray(phases)[shot[frames]==s]
+                from areas_interaction import mixed
+                if mixed({"fases":local}):
+                    row.pop("vertices",None)
+                    row.update(estado="movel",motivo="movimento relativo em parte da tomada")
             if mode not in ("auto","fixo","movel"):
                 raise ValueError("Modo inválido: "+mode)
             if mode!="auto":
@@ -710,11 +717,13 @@ def scene_model(row, camera, lens):
         delta = ((uv @ dirs).max(1) - edges) / span[t, None]
         return np.where(valid, delta, np.minimum(delta, 0)).ravel()
 
+    candidates = []
     best = None
     for angle, tilt in [(a, b) for a in (0, 90, 180, 270) for b in (-65, 25, 115, 205)] if name == "laptop" else [(a, b) for a in (0, 90) for b in (-60, 0, 60)]:
         r = Rotation.from_matrix(R[i]) * Rotation.from_euler("zx", [angle, tilt], degrees=True)
         x = np.r_[center, r.as_rotvec(), np.log(scale)]
         fit = least_squares(residual, x, bounds=([-np.inf] * 6 + [x[6] - 2], [np.inf] * 6 + [x[6] + 2]), loss="soft_l1", f_scale=0.04, max_nfev=45)
+        candidates.append(fit)
         if best is None or fit.cost < best.cost:
             best = fit
     V = model(best.x)
@@ -740,6 +749,10 @@ def scene_model(row, camera, lens):
                 return 2.0
             return 1 - np.mean([mask_overlap(m, u, faces) for m, u in zip(masks, image)])
 
+        # A hull can look identical with the hinge on the side. Compare both
+        # filled panels before discarding any plausible orientation.
+        best = min(candidates, key=lambda candidate: (cost(np.r_[candidate.x, 0.0]), candidate.cost))
+        V = model(best.x)
         initial = np.r_[best.x, 0.0]
         radius = np.r_[np.repeat(np.exp(best.x[6]) * 0.12, 3), 0.35, 0.35, 0.35, 0.18, 0.4]
         improved = minimize(cost, initial, method="Powell", bounds=list(zip(initial - radius, initial + radius)), options=dict(maxfev=240, xtol=0.002))

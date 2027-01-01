@@ -42,6 +42,7 @@ def template(path):
     ring = np.unique(bridge[bridge>=narm])-narm
     bridge[bridge>=narm] = narm+np.searchsorted(ring,bridge[bridge>=narm]-narm)
     parts["_seam"] = (ring,bridge.tolist())
+    parts["_hand_ids"] = indices["hand"]
     return joints,parts
 
 
@@ -334,7 +335,7 @@ def attach(data, path):
     focal = data["focal_px"]
     shots = (data.get("mundo") or {}).get("tomada") or []
     tracks = [a for a in areas if a.get("tipo")=="mao"]
-    cylinders = [a for a in areas if (a.get("geometria") or {}).get("metodo")=="cilindro"]
+    cylinders = [a for a in areas if (a.get("geometria") or {}).get("metodo") in ("cilindro","haste_cilindrica")]
     reject_duplicate_feet(areas,focal,center)
     wrists = {}
     for area in sorted(areas,key=lambda x:x.get("nome")=="arm"):
@@ -349,6 +350,12 @@ def attach(data, path):
         for i,sample in enumerate(area["malha_parcial"]):
             if not sample or (i<len(shots) and shots[i]!=shots[i-1]):
                 previous = sides = None
+            if sample and sample.get("mhr")=="ajustada":
+                # A mão já resolvida com o objeto só entrega o punho ao antebraço.
+                skin = np.asarray(sample["vertices"],float)
+                cuff = skin[parts["_seam"][0]].mean(0)
+                wrists.setdefault(i,[]).append((cuff[:2]/cuff[2]*focal+center,skin,scale(area,i,shots[i] if i<len(shots) else 0),cuff[2]))
+                continue
             if not sample or sample.get("mhr"):
                 continue
             shot = shots[i] if i<len(shots) else 0
@@ -414,8 +421,19 @@ def attach(data, path):
                     track.setdefault("escala_juntas",[None]*len(track["pontos3d"]))[own] = (bones[:,2]/p[:,2]).round(5).tolist()
                 mode = "articulada"
             else:
-                near = [q for q in wrists.get(i,[]) if np.linalg.norm(np.clip(q[0],low,high)-q[0])<.25*max(span)]
-                out,previous = fit_part(joints,parts,name,uv,np.median(surface[:,2]),focal,center,
+                if name == "hand":
+                    # Sem juntas, preserve o relevo visível. A mão aberta de referência
+                    # não representa uma pegada e pode atravessar o cilindro.
+                    previous = sides = None
+                    sample["origem"] = "superficie_visivel"
+                    continue
+                # O punho ajustado pode estar fora do quadro: o alcance é o da própria mão.
+                near = [q for q in wrists.get(i,[]) if np.linalg.norm(np.clip(q[0],low,high)-q[0])<
+                        max(.25*max(span),.6*np.ptp(q[1][:,:2]/q[1][:,2:]*focal,axis=0).max() if len(q)>3 else 0)]
+                depth = np.median(surface[:,2])
+                if name=="arm" and len(near)==1 and len(near[0])>3:
+                    depth = near[0][3]*near[0][2]/factor  # o punho ajustado manda na distância
+                out,previous = fit_part(joints,parts,name,uv,depth,focal,center,
                                         near[0][0] if len(near)==1 else None,previous)
                 mode = "silhueta"
             if not np.isfinite(out).all() or out[:,2].min()<=0:

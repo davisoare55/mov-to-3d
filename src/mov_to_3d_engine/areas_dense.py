@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 import cv2
+from areas_masks import bounds
 import numpy as np
 
 import areas_host
@@ -50,6 +51,31 @@ def brisk():
             part.F = Brisk(part.F)
 
 
+def swift(model):
+    """Na Apple, a leitura da imagem e a da memória vão em 16 bits: menos da metade do tempo por quadro.
+
+    A máscara é desenhada e guardada em precisão cheia.
+    """
+    import functools
+    import torch
+
+    def half(run):
+        @functools.wraps(run)
+        def go(*a, **k):
+            with torch.autocast("mps", dtype=torch.float16):
+                return full(run(*a, **k))
+        return go
+
+    def full(x):
+        if isinstance(x, torch.Tensor):
+            return x.float() if x.dtype == torch.float16 else x
+        if isinstance(x, dict):
+            return {k: full(v) for k, v in x.items()}
+        return type(x)(map(full, x)) if isinstance(x, (list, tuple)) else x
+    model.forward_image = half(model.forward_image)
+    model.memory_attention.forward = half(model.memory_attention.forward)
+
+
 def predictor(folder, device=None):
     from hydra import initialize_config_module
     from hydra.core.global_hydra import GlobalHydra
@@ -63,26 +89,30 @@ def predictor(folder, device=None):
                                       device=device, hydra_overrides_extra=[f"++model.image_size={SIDE}"])
     # SAM2's optional connected-component extension is not built here: without it every frame throws and skips the step.
     model.fill_hole_area = 0
+    if str(device).startswith("mps"):
+        swift(model)
     model.max_cond_frames_in_attn = RECALL      # sem teto, cada conferência deixa todos os quadros seguintes mais lentos
     return model
 
 
 def box_of(mask):
-    x, y, a, b = cv2.boundingRect(mask.astype(np.uint8))
+    x, y, a, b = bounds(mask)
     return np.array([x, y, x + a, y + b], float) if a else None
 
 
 class Window:
     """Quadrado que acompanha o alvo; cresce enquanto ele está perdido."""
 
-    def __init__(self, frames, anchors):
+    def __init__(self, frames, anchors, *, detail=False):
+        # Keep context for body parts and the original dense pass.
+        self.margin = 1.85 if detail else 3.0
         self.frames, self.shape = frames, frames[0].shape[:2]
         self.full = float(max(self.shape))
         self.fixed = {f: self.around(box_of(m)) for f, m in anchors.items()}
         self.at, self.now, self.speed = {}, None, np.zeros(2)
 
     def around(self, box):
-        side = np.clip(3. * max(box[2] - box[0], box[3] - box[1]), 160, self.full)
+        side = np.clip(self.margin * max(box[2] - box[0], box[3] - box[1]), 160, self.full)
         return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, side])
 
     def square(self, f):
@@ -212,12 +242,24 @@ def measure(mask):
     lines, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     big = max(lines, key=cv2.contourArea)
     M = cv2.moments(m, True)
+    poly = _sample_outline(big)
+    (_, _), (a, b), angle = cv2.minAreaRect(big)
+    return dict(area=M["m00"], centro=[M["m10"] / M["m00"], M["m01"] / M["m00"]], caixa=box_of(mask), contorno=poly,
+                lados=[max(a, b), min(a, b)], angulo=float(angle if a >= b else angle + 90))
+
+
+def contour_only(mask):
+    """Mesmo contorno externo, sem calcular centro, área e caixa girada."""
+    m = mask.view(np.uint8) if mask.dtype == np.bool_ else mask.astype(np.uint8, copy=False)
+    lines, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return _sample_outline(max(lines, key=cv2.contourArea))
+
+
+def _sample_outline(big):
     poly = big[:, 0].astype(float)
     if len(poly) > 48:
         d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[poly, poly[:1]], axis=0), axis=1))]
         s = np.linspace(0, d[-1], 49)[:-1]
         loop = np.r_[poly, poly[:1]]
         poly = np.stack([np.interp(s, d, loop[:, a]) for a in (0, 1)], 1)
-    (_, _), (a, b), angle = cv2.minAreaRect(big)
-    return dict(area=M["m00"], centro=[M["m10"] / M["m00"], M["m01"] / M["m00"]], caixa=box_of(mask), contorno=poly,
-                lados=[max(a, b), min(a, b)], angulo=float(angle if a >= b else angle + 90))
+    return poly

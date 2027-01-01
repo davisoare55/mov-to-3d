@@ -18,12 +18,31 @@ def _fit(model, target):
     return r, k, target.mean(0) - k * r @ model.mean(0)
 
 
+def base_focal_valid(x):
+    return isinstance(x, (float, int, np.number)) and np.isfinite(x) and x > 0
+
+
 def place(data, *, retain_offscreen=True):
     data = copy.deepcopy(data)
     for area in data["areas"].values():
         solid = area.get("geometria") or {}
         if "R" in solid and "t" in solid:
             area["R"], area["t"] = copy.deepcopy((solid["R"], solid["t"]))
+            # In the native viewer sem_suporte identifies physical, frame-focal
+            # poses. Exporters expect optical-depth contraction. Convert once,
+            # before the already contracted gap poses are applied.
+            if solid.get("sem_suporte") is not None and data.get("mundo"):
+                start = int(area.get("inicio") or 0)
+                lens = data["mundo"].get("focal_px")
+                missing = set(solid["sem_suporte"])
+                if lens is not None and base_focal_valid(data.get("focal_px")):
+                    for j,p in enumerate(area["t"]):
+                        i = j+start
+                        if i in missing and j < len(area.get("estado") or []):
+                            area["estado"][j] = "ausente"
+                        if (0 <= i < len(lens) and base_focal_valid(lens[i]) and p is not None
+                                and len(p)==3):
+                            area["t"][j] = [p[0],p[1],p[2]*data["focal_px"]/lens[i]]
         if area.get("estado"):
             start = int(area.get("inicio") or 0)
             audit = area.get("validacao") or {}
@@ -101,7 +120,10 @@ def place(data, *, retain_offscreen=True):
                 hidden = {f for lock in (a.get("geometria") or {}).get("fixos", ())
                           if lock["tomada"] == row["tomada"] for f in lock.get("quadros_fora", ())}
                 hidden |= _kept(data, world, a, row)
-            for j in np.flatnonzero((shot[at] == row["tomada"]) & (at < (np.inf if last is None else last))):
+            locked = at < (np.inf if last is None else last)
+            if hidden and last is not None:
+                locked |= (np.asarray(state) == "ausente") & np.isin(at, list(hidden))
+            for j in np.flatnonzero((shot[at] == row["tomada"]) & locked):
                 i = at[j]
                 if state[j] == "ausente":
                     if i not in hidden:
@@ -259,6 +281,8 @@ def _solid(area):
         return None
     source = area.get("origem_rotacao") or []
     form = area.get("forma_rigida")
+    if form == "haste" and len(points)==96:
+        return points, _rings_faces(points,24), "haste_cilindrica"
     if name in ROUND and len(points) == 96 and (form == "cilindro" or "estampa" in source):
         return points, _rings_faces(points, 24), "cilindro"
     if name in SHAPES and len(points) >= 12 and (form == "contorno" or "contorno" in source):

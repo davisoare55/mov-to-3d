@@ -1,10 +1,10 @@
 """Leitura dos pesos pelo próprio MLX, sem o pacote safetensors (nosso)."""
-import mlx.core as mx
+from areas_compact import load
 
 
 class safe_open:
     def __init__(self, path, framework=None):
-        self.weights = mx.load(str(path))
+        self.weights = load(path)
 
     def __enter__(self):
         return self

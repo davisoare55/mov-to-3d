@@ -35,3 +35,27 @@ def test_front():
                               [20, 260], [60, 190]])], 255)
     np.testing.assert_allclose(fit(m), [[60, 20], [360, 20], [60, 190], [360, 190],
                                         [20, 260], [400, 260]], atol=2)
+
+
+def test_scene_model_uses_both_panels_instead_of_outer_hull():
+    from types import SimpleNamespace
+    from areas_profiles import laptop
+    from areas_static import scene_model, _project
+    from areas_target import shape_of
+    from scipy.spatial.transform import Rotation
+    n = 48
+    lens = SimpleNamespace(f=300., c=np.array([160., 140.]), cuts=[])
+    C = np.zeros((n, 3))
+    C[:, 0] = np.linspace(-.31, .31, n)
+    Q = np.tile(np.eye(3), (n, 1, 1))
+    _, v, faces = laptop()
+    V = (v-v.mean(0)) @ Rotation.from_euler('x', 25, degrees=True).as_matrix().T + [0, 0, 2.5]
+    masks = np.zeros((n, 280, 320), np.uint8)
+    for m, uv in zip(masks, _project(V,C,Q,np.full(n,lens.f),lens.c)):
+        for face in faces:
+            cv2.fillConvexPoly(m, np.rint(uv[face]).astype(np.int32), 1)
+    row = dict(nome="laptop", m=masks, escala=1., tem=np.ones(n,bool), medidas=shape_of(masks,1.))
+    solved = scene_model(row, dict(R=Q, t=-C), lens)
+    assert solved is not None
+    hinge = solved[0][2] - solved[0][3]
+    assert abs(hinge[0]) > .9*np.linalg.norm(hinge)

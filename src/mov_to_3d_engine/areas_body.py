@@ -228,6 +228,29 @@ def flicker(U, link, reach=4):
     return np.where(some, np.nanmedian(np.where(some, near, 0), 0), 0)
 
 
+def banded(H, E, E2, g):
+    """Resolve o sistema em que cada quadro só conversa com os dois vizinhos de cada lado."""
+    T, d = g.shape
+    band = np.zeros((3 * d, T * d))
+    r, c = np.indices((d, d))
+    for M, off in ((H, 0), (E, 1), (E2, 2)):
+        k = r + off * d >= c
+        at = np.arange(T - off)[:, None] * d
+        band[(r + off * d - c)[k][None], at + c[k][None]] = M[:T - off][:, k]
+    return solveh_banded(band, -g.ravel(), lower=True, check_finite=False).reshape(T, d)
+
+
+def recount(m, frames, f):
+    """A mesma leitura de movimento para outra lista de quadros: linhas criadas depois ficam sem leitura."""
+    import copy
+    out = copy.copy(m)
+    row = {int(t): i for i, t in enumerate(frames)}
+    out.frames, out.f = np.asarray(frames), np.asarray(f, float)
+    out.steps = {row[int(m.frames[i])]: s for i, s in m.steps.items()
+                 if int(m.frames[i]) in row and row.get(int(m.frames[i]) + 1) == row[int(m.frames[i])] + 1}
+    return out
+
+
 def solve(z, ids, W, reach, vis, m, link, cuts=(60., 20., 6., 3.), near=15.):
     """Todos os quadros juntos: três valores de posição e o giro de cada osso principal.
 
@@ -309,20 +332,14 @@ def solve(z, ids, W, reach, vis, m, link, cuts=(60., 20., 6., 3.), near=15.):
         E[:T - 2, each, each] -= 2 * w
         E[1:T - 1, each, each] -= 2 * w
         E2[:T - 2, each, each] += w
-        band = np.zeros((3 * d, T * d))
-        r, c = np.indices((d, d))
-        for M, off in ((H, 0), (E, 1), (E2, 2)):
-            k = r + off * d >= c
-            at = np.arange(T - off)[:, None] * d
-            band[(r + off * d - c)[k][None], at + c[k][None]] = M[:T - off][:, k]
-        x = solveh_banded(band, -g.ravel(), lower=True, check_finite=False).reshape(T, d)
+        x = banded(H, E, E2, g)
         L[:, js] = exp(x[:, 3:].reshape(T, K, 3)) @ L[:, js]
         depth = o[:, 2:] * np.exp(x[:, 2:3])
         o = np.c_[(o[:, :2] / o[:, 2:] + x[:, :2]) * depth, depth]
     return L, t, o
 
 
-def polish(z, video, first, shots, log=print, per=6):
+def polish(z, video, first, shots, log=print, per=6, kit=None):
     """Devolve (malha, relatório). Sem melhora fora da conta, a malha volta como entrou."""
     frames = z["linhas"][:, 0].astype(int)
     if len(frames) < 12 or "skin_weights" not in z:
@@ -330,6 +347,8 @@ def polish(z, video, first, shots, log=print, per=6):
     link = (np.diff(frames) == 1) & (np.diff(np.asarray(shots)[frames]) == 0)
     m = Motion(video, first, z)
     m.steps = {i: s for i, s in m.steps.items() if link[i]}
+    if kit is not None:
+        kit["passos"] = m           # o ajuste no mundo usa a mesma leitura
     ids, W, reach = sample(z, 2 * per)
     vis = visible(z, ids, m)
     L, t, fixed = jumps(z, ids, reach, vis, m, link)

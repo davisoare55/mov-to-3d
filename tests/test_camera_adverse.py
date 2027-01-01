@@ -69,3 +69,19 @@ def test_large_unproven_zoom_requires_common_background():
     assert not S.prefer_fixed_zoom(z, e, e*2)
     assert not S.prefer_fixed_zoom(z, e, np.r_[e[:80], np.full(20,np.nan)])
     assert not S.prefer_fixed_zoom(z, e, np.r_[e[:80], e[:20]*3])
+
+
+def test_scale_challenge_requires_coherent_background_in_one_shot():
+    rng = np.random.default_rng(93)
+    points = rng.uniform(-300, 300, (100, 1, 2))
+    scale = np.linspace(1., 1.5, 9)[None, :, None]
+    drift = np.arange(9)[None, :, None] * np.array([9., -4.])
+    shots = np.zeros(9)
+    moving = points * scale + drift
+    assert S.coherent_scale_change(moving, shots)
+    assert S.coherent_scale_change(moving[:, ::-1], shots)
+    assert not S.coherent_scale_change(points + drift, shots)
+    assert not S.coherent_scale_change(moving, np.arange(9) >= 4)
+    assert not S.coherent_scale_change(moving[:23], shots)
+    moving[:80, -1] = np.nan
+    assert not S.coherent_scale_change(moving, shots)

@@ -2,6 +2,12 @@
 
 The code of this project is GPL-3.0-or-later. **Models are not part of this repository.** `mov-to-3d models --accept-licenses` downloads them from their publishers, at a pinned version checked with SHA-256. By running it you accept the licences below.
 
+## Commercial integrations and redistribution
+
+Using the software to create paid work is different from distributing a product that includes the software. The [GNU GPL](LICENSE) allows commercial use and resale subject to its terms. If you convey a covered modified work or binaries, follow sections 4–6, including the applicable notice, licensing and corresponding source requirements. Section 10 prohibits imposing royalties on the exercise of GPL rights. Running a service without conveying a copy is addressed separately in section 0.
+
+If your proposed product needs permissions beyond those granted under the applicable licences, obtain them from the relevant rights holders before using the affected components. This notice grants no alternative licence and adds no restrictions. Each separately licensed model and dependency remains subject to its own terms.
+
 ## Models
 
 | Model | Used for | Licence |
@@ -61,7 +67,7 @@ Licence texts: `windows/AI-MODELS-LICENSE.txt` and `windows/ONNXRuntime-LICENSE.
 | --- | --- | --- |
 | [GeoCalib](https://github.com/cvg/GeoCalib), inference only, with parts adapted by its authors from SegNeXt and Perspective Fields. Changed: kornia and `torch.jit.script` removed | `src/mov_to_3d_engine/geocalib/` | Apache-2.0, copy in the folder |
 | [mlx-vlm](https://github.com/Blaizzy/mlx-vlm) 0.8.6, SAM 3D Body part. Changed: input geometry corrected | `src/mov_to_3d_engine/body_mlx/` | MIT, copy in the folder |
-| [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio), `pop_scores.cu` at commit `8912b3daf90b8b715b053419d6703aca69fd7450`. Rewritten in Metal, with an extra term against holes | `weigh` in `src/mov_to_3d_engine/areas_raster.py` | GPL-3.0-or-later |
+| [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio), `pop_scores.cu` at commit `8912b3daf90b8b715b053419d6703aca69fd7450`. Adapted for Metal and CUDA, including an extra term against holes | `weigh` in `src/mov_to_3d_engine/areas_raster.py` (Metal) and `src/mov_to_3d_engine/areas_cuda.py` (CUDA) | GPL-3.0-or-later |
 
 The equations of [KissGsVanilla](https://github.com/OpsiClear/KissGsVanilla) (Apache-2.0, commit `5d5212a33a45a6668beb822f17b4b2d88e0f5f8a`) were consulted for the same function.
 

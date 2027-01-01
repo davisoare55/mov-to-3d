@@ -18,6 +18,7 @@ import numpy as np
 import areas_host
 import areas_gaussians as G
 import areas_mesh
+import areas_layers as layers
 from areas_clip import seek
 
 EVERY = 5            # quadros entre mapas de profundidade
@@ -39,8 +40,7 @@ def read(video, first, n):
             if not ok:
                 raise ValueError("O vídeo tem menos quadros que o resultado")
             h, w = f.shape[:2]
-            k = min(G.WIDTH / max(h, w), 288 / np.sqrt(w * h))
-            frames.append(cv2.resize(f, (max(1, round(w * k)), max(1, round(h * k))), interpolation=cv2.INTER_AREA))
+            frames.append(cv2.resize(f, layers.work_size(w,h,G.WIDTH), interpolation=cv2.INTER_AREA))
     finally:
         cap.release()
     return frames
@@ -144,7 +144,12 @@ def middle(stack):
 class Motion:
     """Liga pixels, distâncias e velocidades entre quadros vizinhos."""
 
-    def __init__(self, cam, frames, keys, depth, mask):
+    def __init__(self, cam, frames, keys, depth, mask, owners=None):
+        self.owners = owners
+        self.coverage = {"sem_par":0, "mesmo_alvo":0}
+        if owners is not None:
+            if owners.dtype != np.uint8 or owners.shape != mask.shape or not np.array_equal(owners>0, mask>0):
+                raise ValueError("Camadas incompatíveis com a máscara de movimento")
         self.cam, self.n, self.keys, self.mask = cam, len(frames), keys, mask
         self.go, self.back = G.flows(frames)
         self.grid = [a.astype(np.float32) for a in np.mgrid[:cam.h, :cam.w][::-1]]
@@ -163,6 +168,8 @@ class Motion:
 
     def settle(self, depth):
         """A distância do que se move acompanha a mudança de tamanho na imagem, sem pulos entre chaves."""
+        if self.owners is not None:
+            return layers.settle(self,depth,doubt)
         K, X, Y = self.keys, *self.grid
         seen = np.array([(self.mask[k] > 0).sum() > 50 for k in K])
         if seen.sum() < 2:
@@ -198,6 +205,9 @@ class Motion:
         i = int(np.searchsorted(K, t, "right")) - 1
         if K[i] == t:
             return self.depth[i]
+        if self.owners is not None:
+            self.memo[t] = layers.interpolate(self,t,i)
+            return self.memo[t]
         a, out, total, on = (t - K[i]) / (K[i+1] - K[i]), 0., 0., self.mask[t] > 0
         for j, w in ((i, 1 - a), (i + 1, a)):
             x, y = self.chain(t, K[j])
@@ -312,12 +322,29 @@ class Motion:
                 return np.zeros_like(P)         # tudo parado neste instante
             u, v = uv.T
             where = []
+            if self.owners is not None:
+                ids = self.owners[t][v,u]
+                trusted = ids != layers.UNKNOWN
             for k, (x, y), z in ends:
                 q = np.column_stack((x[v, u], y[v, u])).astype(np.float32)
-                where.append(cam.lift(q, cv2.remap(z, q[:, 0], q[:, 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel(), k))
+                if self.owners is None:
+                    distance = cv2.remap(z,q[:,0],q[:,1],cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE).ravel()
+                else:
+                    distance,ok = layers.sample(z,self.owners[k],ids,q[:,0],q[:,1])
+                    trusted &= ok
+                where.append(cam.lift(q,distance,k))
             V, on, loose = (where[1] - where[0]) / (b - a), self.mask[t][v, u] > 0, self.passing(t)[v, u]
             good = (on | loose) & (np.linalg.norm(V, axis=1) < .08 * self.at(t)[v, u])
-            V[on & ~good] = np.median(V[good & on], 0) if (good & on).any() else 0
+            if self.owners is None:
+                V[on & ~good] = np.median(V[good & on], 0) if (good & on).any() else 0
+            else:
+                good &= trusted
+                for tag in np.unique(ids[on & ~good]):
+                    keep = good & (ids == tag)
+                    V[(ids==tag) & ~good] = np.median(V[keep],0) if keep.any() else 0
+                ambiguous = ids == layers.UNKNOWN
+                if ambiguous.any():
+                    V[ambiguous] = layers.tangent(self,t,ends,uv[ambiguous],P[ambiguous])
             V[~on & ~(loose & good)] = 0
             return V
         return move
@@ -341,6 +368,40 @@ def between(frames, hold):
     return out
 
 
+def motion_seeds(L, cam, frames, M, mask, move, B, gap, light, hold, *, fill_gaps=True):
+    """Leave the original birth schedule intact. Add only resolvable detail."""
+    seed = []
+    fine = 0
+    for t, g in zip(B, gap):
+        life = max(1.2, .8*g)
+        active = move(t)
+        velocity = M.speed(t)
+        base = L.seeds(cam, frames, t, M.at(t), active, 4 if light else 3, life, mask[t], velocity)
+        if not light and M.owners is not None:
+            extra = layers.fine_edges(M.owners[t], active, frames[t])
+            if extra.any():
+                detail = L.seeds(cam, frames, t, M.at(t), extra, 1, min(life, 2.1), mask[t], velocity)
+                detail["opacity"] *= .83
+                base = L.merge([base, detail])
+                fine += int(extra.sum())
+        seed.append(base)
+    if fill_gaps and not light and M.owners is not None:
+        included = set(B) | set(hold)
+        for t in range(1, len(frames)-1):
+            if t in included:
+                continue
+            extra = layers.fine_edges(M.owners[t], mask[t]>0, frames[t], skipped=True, flow=M.go[t])
+            if not extra.any():
+                continue
+            extra &= move(t)
+            if extra.any():
+                detail = L.seeds(cam, frames, t, M.at(t), extra, 1, 1.2, mask[t], M.speed(t))
+                detail["opacity"] *= .83
+                seed.append(detail)
+                fine += int(extra.sum())
+    return seed, fine
+
+
 def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0, more=None, rounds=None, light=False):
     """Devolve a cena aprendida de uma tomada, em arrays numpy, e as medidas."""
     import areas_learn as L
@@ -354,24 +415,27 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
     cam = G.Camera(result, w, h)
     keys, depth, found = look(frames, cache, log=log)
     tick(.15)
-    extra = None if more is None else np.stack([cv2.resize(m.astype(np.uint8) * 255, (w, h), interpolation=cv2.INTER_AREA) > 40 for m in more])
     done = [0]
 
     def seen():
         done[0] += 2 if light else 1
         tick(.15 + .3 * min(1, done[0] / n))
-    mask = moving(frames, found, cache, extra, seen, 2 if light else 1)
+    # Human depth must only consume the person detector. Other moving
+    # silhouettes still contribute to motion, seeds and background exclusion.
+    human = moving(frames, found, cache, None, seen, 2 if light else 1)
+    mask, owners = layers.combine(human, more)
     tick(.45)
     hold = held(n, hold_width)
     free = ~np.isin(keys, hold)             # quadro de conferência não empresta cor nem profundidade
     keys, depth = keys[free], depth[free]
     depth, spread = G.fit_depth(result, cam, keys, depth, mask[keys])
-    M = Motion(cam, frames, keys, depth, mask)
+    M = Motion(cam, frames, keys, depth, mask, owners=owners)
     if light:
         flesh = {"modo": "leve"}
-        M.depth = areas_mesh.stand(result, keys, M.depth, mask[keys], result["tamanho"][0] / cam.w)
+        sculpted = areas_mesh.stand(result, keys, M.depth, human[keys], result["tamanho"][0] / cam.w)
     else:
-        M.depth, flesh = areas_mesh.sculpt(video, result, cam, keys, M.depth, mask[keys], cache, log)
+        sculpted, flesh = areas_mesh.sculpt(video, result, cam, keys, M.depth, human[keys], cache, log)
+    M.depth = layers.protect(M.depth,sculpted,owners,keys)
     j = np.arange(0, len(keys), 3 if len(keys) >= 9 else 1)
     from functools import lru_cache
     @lru_cache(maxsize=64)
@@ -381,7 +445,7 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
     static = G.static_set(cam, frames, keys[j], M.depth[j], blocked, 3 if light else 2)
     B = M.births(hold)
     gap = np.gradient(np.array(B, float)) if len(B) > 1 else np.ones(1)
-    seed = [L.seeds(cam, frames, t, M.at(t), move(t), 4 if light else 3, max(1.2, .8 * g), mask[t], M.speed(t)) for t, g in zip(B, gap)]
+    seed, fine = motion_seeds(L, cam, frames, M, mask, move, B, gap, light, hold)
     tick(.5)
     log(f"Preparo {time.time()-start:.1f} s, {len(B)} nascimentos")
     start, rounds = time.time(), rounds or (max(400, LIGHT * n) if light else max(1500, ROUNDS * n))
@@ -407,7 +471,11 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
             learner.add(L.merge(new))
     learner.prune()
     info = dict(treino_s=round(time.time() - start, 1), fixos=learner.count()[0], moveis=learner.count()[1], nascimentos=len(B),
-                desvio_da_profundidade=round(float(np.median(spread)), 4), ajuda=dict(quadros_com_pessoa=int((mask.sum((1, 2)) > 0).sum()), **flesh))
+                desvio_da_profundidade=round(float(np.median(spread)), 4), ajuda=dict(quadros_com_pessoa=int((human.sum((1, 2)) > 0).sum()), **flesh))
+    if owners is not None:
+        counts = np.bincount(owners.ravel(),minlength=256)
+        info["camadas_4d"] = dict(M.coverage, detalhes=fine, instancias=int(np.count_nonzero(counts[1:-1])),
+                                  ambiguos=int(counts[-1]), cobertos=int(counts[1:].sum()))
     if hold:
         learner.aim(hold, 0)                # câmera só pelos vizinhos: nada do quadro escondido foi visto
         blind = L.score(learner.scene, learner.view, frames, hold)
@@ -432,4 +500,5 @@ def learn(video, result, cache, log=print, tick=lambda part: None, hold_width=0,
     out["fixed"]["label"] = np.where(np.arange(len(out["fixed"]["xyz"])) >= len(out["fixed"]["xyz"]) - many, areas_fill.INVENTED, 0)
     del learner
     areas_host.tidy()
-    return dict(out, info=info, frames=frames, cam=cam, mask=mask)
+    return dict(out, info=info, frames=frames, cam=cam, mask=mask,
+                visibility=owners, person_mask=human, z_keys=keys, z_maps=M.depth)

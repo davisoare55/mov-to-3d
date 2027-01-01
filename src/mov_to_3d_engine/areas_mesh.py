@@ -174,7 +174,7 @@ def visible_boxes(p, visible, size):
     return np.column_stack((low, high)), valid
 
 
-def capture_body(result, video, output, cache, data=None, found=None):
+def capture_body(result, video, output, cache, data=None, found=None, cut=None):
     """MHR global em cm, quaternion xyzw. Câmera em metros após inversão Y/Z e soma de origin."""
     body=result["areas"].get("Corpo")
     if not body:return
@@ -210,18 +210,37 @@ def capture_body(result, video, output, cache, data=None, found=None):
     if "polimento" in result:
         from areas_polish import mesh
         result["polimento"]["malha"]=mesh(z,result["mundo"]["tomada"])
+        kit={}
         try:
             from areas_body import polish
-            z,result["polimento"]["corpo"]=polish(z,video,result["primeiro_quadro"],result["mundo"]["tomada"])
+            z,result["polimento"]["corpo"]=polish(z,video,result["primeiro_quadro"],result["mundo"]["tomada"],kit=kit)
         except (ValueError,np.linalg.LinAlgError,cv2.error) as error:
             print(f"Corpo: ajuste conjunto ignorado ({error})")
         from areas_polish import bridge_mesh
-        z, interpolated = bridge_mesh(z, result["mundo"]["tomada"], body["estado"])
+        from areas_seat import fill, person_mask, present, skeleton
+        mask=person_mask(video,result["primeiro_quadro"],result["mundo"]["tomada"],found,cut,cache)
+        z, interpolated = bridge_mesh(z, result["mundo"]["tomada"], present(body["estado"],mask))
+        fill(body, interpolated)
         result["polimento"]["oclusoes"] = interpolated
         from areas_unite import unite
-        z=unite(result,z)
+        settled=[]
+        def settle(mesh):
+            """O corpo resolvido no mundo. Qualquer falha devolve a malha como veio."""
+            if "passos" not in kit:
+                return mesh
+            from areas_seat import settle
+            try:
+                mesh,result["polimento"]["mundo"]=settle(result,mesh,kit["passos"],mask)
+                if (result["polimento"]["mundo"] or {}).get("aceito"):
+                    settled.append(True)
+            except (ValueError,IndexError,np.linalg.LinAlgError,cv2.error) as error:
+                print(f"Corpo no mundo: ajuste ignorado ({error})")
+            return mesh
+        z=unite(result,z,settle)
         from areas_align import sole_reference
         sole_reference(result,z)
+        if settled:
+            skeleton(result,z)
         vis = np.asarray(body.get("visivel"), bool)
         if vis.shape == p.shape[:2] and p.shape[1] >= 27 and "tamanho" in result:
             frames = z["linhas"][:, 0].astype(int)

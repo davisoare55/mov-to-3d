@@ -114,3 +114,22 @@ def test_loose_limb_already_in_the_body_leaves_only_when_it_repeats_it():
     areas["Corpo"]["mhr"] = {"x": 1}
     assert redundant(areas) == ["Hand_1", "Foot_1"]
     assert redundant(areas, {"Hand_1"}) == ["Foot_1"]    # pedida pelo nome, fica
+
+
+def test_toes_read_as_a_hand_leave_the_track(tmp_path):
+    import numpy as np
+    from areas_unite import off_feet
+    mask = np.zeros((160, 90), bool)
+    mask[100:150, 40:85] = True
+    np.savez(tmp_path / "pe.npz", m0=np.stack([np.packbits(mask)] * 2))
+    toes, hand = [[600.0, 1500.0]] * 21, [[200.0, 400.0]] * 21
+    def track(*frames):
+        return dict(tipo="mao", inicio=0, estado=["medida"] * len(frames), pontos2d=[list(f) for f in frames],
+                    pontos3d=[[[1.0, 1.0, 1.0]] * 21 for _ in frames])
+    data = dict(tamanho=[1080, 1920], areas=dict(
+        Foot_1=dict(tipo="objeto", nome="foot", recorte=dict(arquivo="pe.npz", parte="m0", lados=[90, 160])),
+        Mao_1=track(hand, hand), Mao_2=track(toes, toes), Mao_3=track(hand, toes)))
+    assert off_feet(data, tmp_path) == ["Mao_2"]
+    assert data["areas"]["Mao_1"]["estado"] == ["medida", "medida"]
+    assert data["areas"]["Mao_3"]["estado"] == ["medida", "ausente"]
+    assert data["areas"]["Mao_3"]["pontos3d"][1] == [[0.0, 0.0, 0.0]] * 21

@@ -8,6 +8,7 @@ A almofada também vale de lado, quando a palma vista como folha plana sumiria.
 import os
 
 import cv2
+from areas_masks import bounds
 import numpy as np
 
 import areas_solve as S
@@ -20,7 +21,7 @@ STRIP = .08                     # faixa colada na borda, em relação ao lado ma
 
 
 # ---------- leitura ----------
-def read(frames, m, tick=lambda: None):
+def read(frames, m, tick=lambda: None, *, todo=None):
     """Esqueletos de cada quadro em recortes girados. {quadro: [(pontos na imagem, forma, lado)]}."""
     import mediapipe as mp
     from areas_sensor import MODELS
@@ -39,15 +40,16 @@ def read(frames, m, tick=lambda: None):
         tick()
         on = m[f]
         h, w = on.shape
-        x, y, a, b = cv2.boundingRect(on.astype(np.uint8))
+        x, y, a, b = bounds(on)
         if max(a, b) < 24:
             return
+        frame = frames[f]
         c, rows = (x + a / 2, y + b / 2), []
         for k in (1.35, 1.9):
             for turn in range(0, 360, 45):
                 M = cv2.getRotationMatrix2D(c, turn, SEE / (k * max(a, b)))
                 M[:, 2] += SEE / 2 - np.array(c)
-                im = cv2.warpAffine(frames[f], M, (SEE, SEE), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                im = cv2.warpAffine(frame, M, (SEE, SEE), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
                 r = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(im, cv2.COLOR_BGR2RGB)))
                 for lm, wl, hd in zip(r.hand_landmarks, r.hand_world_landmarks, r.handedness):
                     p = (np.array([[l.x, l.y] for l in lm]) * SEE - M[:, 2]) @ np.linalg.inv(M[:, :2]).T
@@ -62,7 +64,8 @@ def read(frames, m, tick=lambda: None):
             out[int(f)] = rows
 
     from concurrent.futures import ThreadPoolExecutor
-    todo = np.flatnonzero(m.any((1, 2)))
+    if todo is None:
+        todo = np.flatnonzero(m.any((1, 2)))
     with ThreadPoolExecutor(4) as pool:
         return {f: v for part in pool.map(some, [todo[i::4] for i in range(4)]) for f, v in part.items()}
 
@@ -93,7 +96,7 @@ def apple():
     return look
 
 
-def read_mac(frames, m, tick=lambda: None):
+def read_mac(frames, m, tick=lambda: None, *, todo=None):
     """Segunda leitura: só 2D, mas firme em mão borrada ou enfaixada. No Mac, o leitor do sistema; fora dele, o RTMPose.
 
     Devolve quadro, pontos (21, na ordem do primeiro leitor) e confiança. Vazio sem nenhum dos dois.
@@ -109,28 +112,41 @@ def read_mac(frames, m, tick=lambda: None):
 
     def one(f):
         tick()
-        x, y, a, b = cv2.boundingRect(m[f].astype(np.uint8))
+        x, y, a, b = bounds(m[f])
         rows = []
         if max(a, b) < 24:
             return rows
-        near = cv2.dilate(m[f].astype(np.uint8), np.ones((5, 5), np.uint8))
+        frame = frames[f]
+        near = cv2.dilate(m[f].astype(np.uint8, copy=False), np.ones((5, 5), np.uint8))
+        # A segunda sequência pode repetir 90 e 270 graus da primeira.
+        # Reutilize as leituras aceitas, mantendo a ordem e os pesos da pose.
+        previous = {}
         for k, turn in [(k, a) for k in zooms for a in (0, 90, 180, 270)] + [(k, a) for k in (1.25, 1.6, 2, 3.2) for a in range(30, 360, 60)]:
             if len(rows) >= 2 and turn % 90 or len(rows) >= 6:      # já leu o bastante
                 break
+            key = (k, turn)
+            if key in previous:
+                rows.extend(previous[key])
+                continue
+            before = len(rows)
             M = cv2.getRotationMatrix2D((x + a / 2, y + b / 2), turn, SEE / (k * max(a, b)))
             M[:, 2] += SEE / 2 - np.array([x + a / 2, y + b / 2])
-            im = cv2.warpAffine(frames[f], M, (SEE, SEE), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            im = cv2.warpAffine(frame, M, (SEE, SEE), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             for q, c in look(im):
                 p = (q * SEE - M[:, 2]) @ np.linalg.inv(M[:, :2]).T
                 i = p.round().astype(int)
                 on = (c > .2) & ((i >= 0) & (i < [w, h])).all(1)
                 if (c[PALM] > .2).sum() >= 4 and on.sum() >= 6 and near[i[on, 1], i[on, 0]].mean() > .55 and np.ptp(p[c > .2], 0).max() > .5 * max(a, b):
                     rows.append((f, p, c))
+            if turn in (90, 270) and k in zooms:
+                previous[key] = rows[before:]
         return rows
 
     from concurrent.futures import ThreadPoolExecutor
+    if todo is None:
+        todo = np.flatnonzero(m.any((1, 2)))
     with ThreadPoolExecutor(crew) as pool:
-        rows = [r for part in pool.map(one, np.flatnonzero(m.any((1, 2)))) for r in part]
+        rows = [r for part in pool.map(one, todo) for r in part]
     return dict(af=np.array([r[0] for r in rows], int), ap=np.stack([r[1] for r in rows]), ac=np.stack([r[2] for r in rows])) if rows else none
 
 
@@ -145,13 +161,14 @@ def once(frames, m, cache, log=print):
     """Leitura guardada: só repete se o vídeo ou o recorte da mão mudar."""
     from pathlib import Path
     from areas_sensor import digest, load_part, save_part
-    path = Path(cache) / f"palma-{digest('3', len(frames), np.stack(frames[::61])[:, ::8, ::8], np.packbits(m))}.npz"
+    path = Path(cache) / f"palma-{digest('3', len(frames), np.stack([frames[i][::8, ::8].copy() for i in range(0, len(frames), 61)]), np.packbits(m))}.npz"
     z = load_part(path) if path.is_file() else None
     if z is None:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(1) as pool:         # dois leitores que não dependem um do outro
-            other = pool.submit(read_mac, frames, m)
-            z = pack(read(frames, m))
+            todo = np.flatnonzero(m.any((1, 2)))
+            other = pool.submit(read_mac, frames, m, todo=todo)
+            z = pack(read(frames, m, todo=todo))
             z = save_part(path, dict(z, **other.result()))
         log(f"mão: {len(np.unique(z['f']))} quadros lidos pelo esqueleto")
     return z
@@ -517,7 +534,7 @@ def present(m, scale, read_, guide=None, sure=None, cuts=(), most=5):
     n, h, w = m.shape
     tem = m.any((1, 2))
     for f in np.flatnonzero(tem):
-        x, y, a, b = cv2.boundingRect(m[f].astype(np.uint8))
+        x, y, a, b = bounds(m[f])
         edge = (x <= 1 or x + a >= w - 1, y <= 1 or y + b >= h - 1)
         if (edge[0] and a < STRIP * max(h, w)) or (edge[1] and b < STRIP * max(h, w)):
             tem[f] = False
@@ -605,7 +622,7 @@ def solve_grip(row, lens, cuts=(), log=None, near=None, slack=.08):
             break
         seen = np.isfinite(O[..., 0])
         idx = np.flatnonzero(sure)
-        away = np.abs(np.arange(n)[:, None] - idx).min(1)
+        away = S.nearest_frame(n, idx)[0]
         at = np.array([np.flatnonzero(s)[np.argmin(away[s])] for s in seen])
         X = np.full((len(O), 3), np.nan)
 
@@ -689,7 +706,7 @@ def solve_grip(row, lens, cuts=(), log=None, near=None, slack=.08):
             if len(p) >= 3:
                 spot[f] = uv(f, np.median(p, 0))[PALM].mean(0)
             else:
-                x, y, a, b = cv2.boundingRect(m[f].astype(np.uint8))
+                x, y, a, b = bounds(m[f])
                 q = np.argwhere(m[f][y:y+b, x:x+a])[:, ::-1] + [x, y]
                 spot[f] = uv(f, q.mean(0))
             to = lens.ray(spot[f][None])[0] * t[f, 2]

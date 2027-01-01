@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 0.5.0 Build 7
 
+Mac (Apple silicon, macOS 15+):
+
+- Save and reopen .mov3d projects. Track planar surfaces and export corner pins.
+- Improve rigid object tracking during occlusion, including pen length stability and fingertip contact on cylindrical rods.
+- Update multicamera tools, scene preview, Gaussian 4D and normal map export.
+- Contact and hidden positions are estimates. Fingers can still intersect a thin object or separate from it.
+
 Windows:
 
 - New look: menus, tools on the left, layers on the timeline, properties and export tabs, home screen, new logo and icons.
