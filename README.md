@@ -1,8 +1,9 @@
+<!-- mcp-name: io.github.davisoare55/mov-to-3d -->
 # MOV.3D
 
 **[Windows 11 · EXE](https://github.com/davisoare55/mov-to-3d/releases/download/windows-build-7/MOV3D-Setup.exe)**  |  **[Mac Apple silicon · DMG](https://github.com/davisoare55/mov-to-3d/releases/download/mac-build-7/MOV.3D-Mac-arm64.dmg)**  |  **[Source code · ZIP](https://github.com/davisoare55/mov-to-3d/releases/download/mac-build-7/mov-to-3d.zip)**
 
-Local camera, body and object tracking from a single video. Mac and Windows export to Blender, After Effects and Fusion. The Windows app is not digitally signed yet.
+Local, open-source 3D camera, object, body, hand, and face tracking plus 4D Gaussian Splatting from a single video. Runs on **macOS (Apple silicon)** and **Windows 11 (NVIDIA CUDA & CPU)**, with native apps, Blender add-on, CLI, and an **MCP server for AI agents**. Exports editable scenes to **Blender**, **Adobe After Effects**, and **DaVinci Resolve Fusion**. The Windows app is not digitally signed yet.
 
 **Mac Build 7** requires Apple silicon and macOS 15 or later. Open the DMG and drag MOV.3D to Applications. First setup downloads dependencies. Models require separate consent. Multicamera tracking requires FFmpeg and ffprobe installed separately via Homebrew. This build is ad-hoc signed and has not been notarized by Apple.
 
@@ -22,7 +23,7 @@ Select a preview for the MP4. The ball trajectory includes estimated positions. 
 | **Gaussian orbit** | **Camera tracking** |
 | [![Gaussian orbit](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/04-Gaussian.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/04-Gaussian.mp4) | [![Camera tracking](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/05-Camera.gif)](https://github.com/davisoare55/mov-to-3d/releases/download/tracking-gallery/05-Camera.mp4) |
 
-[Português](README.pt-BR.md) · [Command line](docs/cli.md) · [For AI agents](docs/agents.md) · [Result format](docs/format.md) · [Security](SECURITY.md)
+[Português](README.pt-BR.md) · [Command line](docs/cli.md) · [For AI agents](docs/agents.md) · [llms.txt](llms.txt) · [Result format](docs/format.md) · [Security](SECURITY.md)
 
 The synthetic demo follows a cup for 90 frames. The camera and the cup line up in the image, but the cup’s depth is off by about 55 cm. [See the measurements](#how-accurate-is-it) or [download the clip](examples/demo.mp4).
 
@@ -51,12 +52,15 @@ It uses its own tracker. Finding objects by name, the full body mesh and gaussia
 
 ## What it does
 
-- **Camera:** solves the camera path and lens, and builds a cloud of scene points.
-- **Objects by name:** type `cup` or `red car`, or mark a flat surface or a point.
-- **People:** face, hands, body joints and a full body mesh.
-- **Moving 3D scene:** builds 3D gaussians (soft coloured dots that rebuild the look of the scene) for the whole clip.
-- **Blender:** saves one editable `.blend` with the camera, tracks, body mesh and gaussians.
-- **Honest results:** every frame says whether a position was measured, detected, estimated or absent.
+| Capability | Details |
+| --- | --- |
+| **Camera tracking (matchmove)** | Solves 3D camera trajectory, focal length, and scene point cloud from a single video |
+| **Object & surface tracking** | Track objects by English name (`cup`, `red car`), planar surfaces, or 2D/3D points |
+| **Human tracking** | Full 3D body mesh, body joints, hands, and face (1–6 people) |
+| **3D / 4D Gaussian Splatting** | Builds a moving 3D Gaussian scene (`.ta4d`) for the entire clip |
+| **VFX & 3D exports** | Editable `.blend` (Blender), `.jsx` camera + 3D nulls (After Effects), `.setting` (DaVinci Resolve Fusion) |
+| **Platforms & interfaces** | macOS 15+ (Apple silicon) & Windows 11 (NVIDIA CUDA / CPU) · Desktop apps, Blender add-on, JSON CLI, MCP server |
+| **Honest frame states** | Every frame reports whether a position was `measured`, `detected`, `estimated`, or `absent` |
 
 Input formats include MOV, MP4 and M4V.
 
@@ -177,3 +181,5 @@ MOV.3D is free and open source. [Join me on Patreon](https://www.patreon.com/c/e
 [![CI](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/davisoare55/mov-to-3d/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Mac with Apple silicon](https://img.shields.io/badge/Mac-Apple%20silicon-black)
+![Windows 11](https://img.shields.io/badge/Windows-11-0078D6)
+![MCP Server](https://img.shields.io/badge/MCP-Server-6E56CF)

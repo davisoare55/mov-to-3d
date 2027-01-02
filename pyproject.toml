@@ -5,7 +5,23 @@ build-backend = "hatchling.build"
 [project]
 name = "mov-to-3d"
 version = "0.5.0"
-description = "Local 3D tracking of cameras, people and objects from one video, for Mac, Blender and AI agents"
+description = "Local 3D camera, object, body, hand, and face tracking plus 4D Gaussian Splatting from one video, for macOS, Windows, Blender, After Effects, Fusion, and AI agents (MCP)"
+keywords = [
+  "3d-tracking",
+  "camera-tracking",
+  "matchmove",
+  "object-tracking",
+  "body-tracking",
+  "hand-tracking",
+  "gaussian-splatting",
+  "4d-gaussian-splatting",
+  "blender",
+  "after-effects",
+  "davinci-resolve",
+  "vfx",
+  "mcp-server",
+  "ai-agents",
+]
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
