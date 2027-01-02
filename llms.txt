@@ -1,16 +1,28 @@
-# MOV to 3D
+# MOV.3D (MOV to 3D)
 
-> Local 3D tracking of cameras, objects and people from one video, on Macs with Apple silicon. Mac app, Blender add-on, command line and MCP server. GPL-3.0-or-later.
+> Local, open-source 3D tracking and 4D Gaussian Splatting from a single video on macOS (Apple silicon) and Windows 11 (NVIDIA CUDA & CPU). Tracks camera motion (matchmove), objects by text prompt, planar surfaces, points, full human bodies, hands, and faces, and exports editable scenes to Blender, Adobe After Effects, and DaVinci Resolve Fusion. Includes native Mac and Windows apps, a Blender add-on, a JSON CLI, and an MCP server for AI agents. GPL-3.0-or-later.
+
+## Capabilities
+
+- **Camera tracking / matchmove:** solves 3D camera path, focal length, and scene point cloud from a single video.
+- **Object tracking:** track named objects (e.g. `cup`, `red car`), planar surfaces, or 2D/3D points across frames.
+- **Human tracking:** face, hands, 3D body joints, and full body mesh for 1–6 people.
+- **3D & 4D Gaussian Splatting:** builds a moving 3D Gaussian scene (`.ta4d`) from monocular video.
+- **VFX & 3D exports:** Blender (`.blend` with camera, tracks, body mesh, and Gaussians), Adobe After Effects (`.jsx` camera + 3D nulls), and DaVinci Resolve Fusion (`.setting`).
+- **Platforms:** macOS 15+ (Apple silicon) and Windows 11 (NVIDIA CUDA or CPU). Runs 100% locally with no footage uploads.
+- **AI agent interfaces:** native MCP server (`mov-to-3d mcp`), JSON CLI (`mov-to-3d`), and agent skill (`skills/mov-to-3d/SKILL.md`).
 
 ## Docs
 
-- [README](README.md): what it does, installation, accuracy and limits
-- [For AI agents](docs/agents.md): MCP setup, tools and safe use
-- [Agent skill](skills/mov-to-3d/SKILL.md): steps, choices and rules for an agent
-- [Command line](docs/cli.md): every command, with JSON output
-- [Result format](docs/format.md): the mov-to-3d-areas/1 JSON file
+- [README](README.md): overview, demos, installation (Mac & Windows), accuracy, and known limits
+- [For AI agents](docs/agents.md): MCP server setup, tool catalog, and safe execution workflow
+- [Agent skill](skills/mov-to-3d/SKILL.md): step-by-step instructions for autonomous agents
+- [Command line](docs/cli.md): CLI commands and JSON output schema
+- [Result format](docs/format.md): `mov-to-3d-areas/1` JSON tracking format
+- [MCP manifest](server.json): Model Context Protocol server metadata
 
 ## Project
 
-- [Security](SECURITY.md): protections and private reports
-- [Credits and licences](THIRD_PARTY.md): models and included code
+- [Security](SECURITY.md): sandboxing, path allowlists, and private vulnerability reporting
+- [Credits and licences](THIRD_PARTY.md): third-party models and licenses
+- [Contributing](CONTRIBUTING.md): how to contribute

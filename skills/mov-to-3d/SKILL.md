@@ -1,12 +1,12 @@
 ---
 name: mov-to-3d
-description: Turn one ordinary video (MOV, MP4 or M4V) into an editable 3D scene on a Mac with Apple silicon. Use when the user wants to track a camera, an object, a surface, a person, hands or a face from footage, build a moving 3D gaussian scene, or get a Blender scene that matches a video.
+description: Turn one ordinary video into an editable 3D scene locally on macOS (Apple silicon) or Windows 11 (NVIDIA CUDA / CPU). Use when the user wants to track a camera, an object, a surface, a person, hands or a face from footage, build a moving 3D/4D Gaussian Splatting scene, or export to Blender, After Effects, or DaVinci Resolve Fusion.
 license: GPL-3.0-or-later
 ---
 
 # MOV to 3D
 
-Everything runs on the user's Mac. Videos are never uploaded.
+Everything runs locally on macOS (Apple silicon) or Windows 11 (NVIDIA CUDA or CPU). Videos are never uploaded.
 
 ## Choose the way in
 
