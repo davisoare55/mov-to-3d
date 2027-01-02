@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.davisoare55/mov-to-3d",
   "title": "MOV.3D — Local 3D Tracking & 4D Gaussian Splatting",
-  "description": "Local 3D camera, object, body, hand, face tracking and 4D Gaussian Splatting from a single video on macOS and Windows. Exports to Blender, After Effects, and DaVinci Resolve Fusion.",
+  "description": "Local 3D camera, object, body & hand tracking + 4D Gaussian Splatting for Blender, AE & Fusion.",
   "version": "0.5.0",
   "repository": {
     "url": "https://github.com/davisoare55/mov-to-3d",
